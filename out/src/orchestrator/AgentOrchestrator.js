@@ -30,13 +30,19 @@ exports.FailingStateManager = FailingStateManager;
 /** The core orchestration loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 class AgentOrchestrator {
-    constructor(context, chatView, stateManager, modelSelector) {
+    constructor(context, chatView, stateManager, modelSelector, config) {
         this._running = false;
         this.currentPlan = null;
         this._context = context;
         this._chatView = chatView;
         this._stateManager = stateManager ?? null;
-        this._modelSelector = modelSelector ?? new exports.ModelSelector({ autoSwitch: true });
+        this._config = config;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const selector = modelSelector ?? new exports.ModelSelector({ autoSwitch: true });
+        if (config?.modelSelection?.customCoder) {
+            selector.customPlanner = config.modelSelection.customCoder;
+        }
+        this._modelSelector = selector;
     }
     async startPlan(taskDescription) {
         const plan = (0, PlanModel_1.createPlan)('plan-' + Date.now(), taskDescription);
@@ -45,24 +51,53 @@ class AgentOrchestrator {
         plan.status = 'executing';
         this.currentPlan = plan;
         this._chatView.show(`Plan created: "${taskDescription}" with ${plan.steps.length} step(s)`);
+        // H1: Show the generated steps overview in chat panel.
+        try {
+            this._chatView.showPlanOverview(plan);
+        }
+        catch (_err) { /* panel disposed — ignore */ }
     }
     stop() { this._running = false; }
     dispose() { this.stop(); }
     /** Build checkpoint data after completing a step. */
-    buildCheckpoint(plan, stepIndex, artifact) {
+    buildCheckpoint(plan, stepIndex, artifact, currentStepDescription) {
         const history = [];
         if (artifact) {
             history.push({ index: stepIndex, artifactPath: artifact });
         }
-        return { planId: plan.id, stepIndex, history };
+        return { planId: plan.id, stepIndex, history, activeContext: currentStepDescription ? {
+                currentStepDescription,
+                recentArtifactsHash: this.hashHistory(history),
+            } : undefined };
     }
-    /** Call the LLM once and parse response. */
+    hashHistory(history) {
+        const input = JSON.stringify(history.map((h) => h.artifactPath).filter(Boolean));
+        let hash = 0;
+        for (let i = 0; i < input.length; i++) {
+            hash = ((hash << 5) - hash + input.charCodeAt(i)) | 0;
+        }
+        return `h_${Math.abs(hash).toString(36)}`;
+    }
+    /** Call the LLM once and parse response, with configurable timeout. */
     async callLLM(context, model) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const client = this._createLLMClient({ provider: 'ollama', baseUrl: '', model });
+        const client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model });
+        // AbortController timeout (I1): default 60s, configurable via config.timeoutMs.
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
         let responseText = '';
-        for await (const chunk of client.generateStream(context)) {
-            responseText += chunk;
+        try {
+            for await (const chunk of client.generateStream(context)) {
+                if (controller.signal.aborted)
+                    break;
+                responseText += chunk;
+            }
+        }
+        catch (err) {
+            if (err.name === 'AbortError' || controller.signal.aborted) {
+                throw new Error('LLM call timed out');
+            }
+            throw err; // Re-throw non-timeout errors.
         }
         return (0, ResponseParser_1.parseAgentResponse)(responseText);
     }
@@ -81,14 +116,22 @@ class AgentOrchestrator {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let client;
         try {
-            client = this._createLLMClient({ provider: 'ollama', baseUrl: '', model: 'planner-heavy' });
+            client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model: 'planner-heavy' });
         }
         catch (_err) { /* LLM unavailable — fallback below */ }
         if (client) {
             let responseText = '';
-            for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
-                responseText += chunk;
+            // I1: AbortController timeout for generateSteps too.
+            const controller = new AbortController();
+            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+            try {
+                for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
+                    if (controller.signal.aborted)
+                        break;
+                    responseText += chunk;
+                }
             }
+            catch (_abortErr) { /* timeout during step generation — fall through to fallback */ }
             const parsed = (0, ResponseParser_1.parseAgentResponse)(responseText);
             if (parsed && Array.isArray(parsed.steps)) {
                 plan.steps = parsed.steps;
@@ -138,19 +181,22 @@ class AgentOrchestrator {
             if (!plan.steps.some(s => s.status === 'pending')) {
                 plan.status = 'completed';
             }
-            // Step 6 — Persist state via injected StateManager (if present).
+            // Step 6 — Persist state via injected StateManager (if present). I2: sync with retry.
             if (this._stateManager) {
                 this._stateManager.savePlan('out', plan);
-                // Save checkpoint after successful step completion.
                 try {
-                    const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath);
-                    this._stateManager.saveCheckpoint('out', cp);
+                    const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath, nextStep.description);
+                    this._stateManager.saveCheckpoint('out', cp); // best-effort.
                 }
-                catch (_err) { /* best-effort; don't fail the whole step */ }
+                catch (_err) { /* don't fail the whole step */ }
             }
             const artifactMsg = parsed.artifact ? `Artifact: ${parsed.artifact}` : '';
-            // Notify chat view with result and artifact path.
+            // Notify chat view with step result and updated plan overview (H2).
             this._chatView.show(`${artifactMsg} Done.`, artifactPath);
+            try {
+                this._chatView.showPlanOverview(plan);
+            }
+            catch (_err) { /* panel disposed — ignore */ }
             return { status: 'completed', message: `${artifactMsg} Done.`, artifactPath };
         }
         catch (err) {

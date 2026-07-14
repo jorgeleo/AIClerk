@@ -40,9 +40,20 @@ function makePlan(id, status, taskDescription, currentStepIndex = -1, steps = []
     taskDescription,
     currentStepIndex,
     steps,
+    /** Return first pending step *after* currentStepIndex (J3). */
     getPendingStep() {
-      const pending = this.steps.find((s) => s.status === "pending");
-      return pending;
+      const idx = this.currentStepIndex;
+      return this.steps.find((s) => s.status === "pending" && s.index > idx);
+    },
+    toJSON() {
+      return {
+        id: this.id,
+        createdAt: this.createdAt,
+        status: this.status,
+        taskDescription: this.taskDescription,
+        currentStepIndex: this.currentStepIndex,
+        steps: this.steps
+      };
     }
   };
 }
@@ -245,16 +256,29 @@ var init_AgentOrchestrator = __esm({
       }
     };
     AgentOrchestrator = class {
-      constructor(context, chatView, stateManager, modelSelector) {
+      constructor(context, chatView, stateManager, modelSelector, config) {
         this._running = false;
+        this.currentPlan = null;
         this._context = context;
         this._chatView = chatView;
         this._stateManager = stateManager ?? null;
-        this._modelSelector = modelSelector ?? new ModelSelector2({ autoSwitch: true });
+        this._config = config;
+        const selector = modelSelector ?? new ModelSelector2({ autoSwitch: true });
+        if (config?.modelSelection?.customCoder) {
+          selector.customPlanner = config.modelSelection.customCoder;
+        }
+        this._modelSelector = selector;
       }
       async startPlan(taskDescription) {
-        const plan = createPlan("new-plan", taskDescription);
-        this._chatView.show(`Plan started: "${taskDescription}"`);
+        const plan = createPlan("plan-" + Date.now(), taskDescription);
+        await this.generateSteps(plan, taskDescription);
+        plan.status = "executing";
+        this.currentPlan = plan;
+        this._chatView.show(`Plan created: "${taskDescription}" with ${plan.steps.length} step(s)`);
+        try {
+          this._chatView.showPlanOverview(plan);
+        } catch (_err) {
+        }
       }
       stop() {
         this._running = false;
@@ -263,12 +287,90 @@ var init_AgentOrchestrator = __esm({
         this.stop();
       }
       /** Build checkpoint data after completing a step. */
-      buildCheckpoint(plan, stepIndex, artifact) {
+      buildCheckpoint(plan, stepIndex, artifact, currentStepDescription) {
         const history = [];
         if (artifact) {
           history.push({ index: stepIndex, artifactPath: artifact });
         }
-        return { planId: plan.id, stepIndex, history };
+        return { planId: plan.id, stepIndex, history, activeContext: currentStepDescription ? {
+          currentStepDescription,
+          recentArtifactsHash: this.hashHistory(history)
+        } : void 0 };
+      }
+      hashHistory(history) {
+        const input = JSON.stringify(history.map((h) => h.artifactPath).filter(Boolean));
+        let hash = 0;
+        for (let i = 0; i < input.length; i++) {
+          hash = (hash << 5) - hash + input.charCodeAt(i) | 0;
+        }
+        return `h_${Math.abs(hash).toString(36)}`;
+      }
+      /** Call the LLM once and parse response, with configurable timeout. */
+      async callLLM(context, model) {
+        const client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model });
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4);
+        let responseText = "";
+        try {
+          for await (const chunk of client.generateStream(context)) {
+            if (controller.signal.aborted) break;
+            responseText += chunk;
+          }
+        } catch (err) {
+          if (err.name === "AbortError" || controller.signal.aborted) {
+            throw new Error("LLM call timed out");
+          }
+          throw err;
+        }
+        return parseAgentResponse(responseText);
+      }
+      /** Try LLM call once, retry with stricter prompt if first attempt fails to produce valid JSON. */
+      async tryWithRetry(context, model) {
+        const result = await this.callLLM(context, model);
+        if (result) return result;
+        const strictContext = { messages: [{ role: "user", content: "Respond with ONLY valid JSON. No markdown, no explanation." }] };
+        return this.callLLM(strictContext, model);
+      }
+      /** Ask the LLM to generate steps for a given task description. */
+      async generateSteps(plan, taskDescription) {
+        const prompt = this.buildPlanningPrompt(taskDescription);
+        let client;
+        try {
+          client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model: "planner-heavy" });
+        } catch (_err) {
+        }
+        if (client) {
+          let responseText = "";
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4);
+          try {
+            for await (const chunk of client.generateStream({ messages: [{ role: "user", content: prompt }] })) {
+              if (controller.signal.aborted) break;
+              responseText += chunk;
+            }
+          } catch (_abortErr) {
+          }
+          const parsed = parseAgentResponse(responseText);
+          if (parsed && Array.isArray(parsed.steps)) {
+            plan.steps = parsed.steps;
+            return;
+          }
+        }
+        plan.steps.push({ index: 0, type: "plan", description: taskDescription, status: "pending" });
+      }
+      /** Create an LLM client (overridable for tests). */
+      _createLLMClient(config) {
+        return createLLMClient(config);
+      }
+      /** Build the prompt used when asking the LLM to generate plan steps. */
+      buildPlanningPrompt(taskDescription) {
+        return `You are a planning agent. The user wants to accomplish:
+
+"${taskDescription}"
+
+Generate 3-5 concrete steps as JSON. Each step must have "type", "description", and "index" fields.
+Types: plan, code-gen, test-run, review, refactor.
+Respond with only a JSON array of steps.`;
       }
       /** Execute the next pending step of a plan (core loop, with error handling). */
       async executeNextStep(plan) {
@@ -278,27 +380,32 @@ var init_AgentOrchestrator = __esm({
           if (this._running === false) this._running = true;
           const selectedModel = this._modelSelector.selectFor(nextStep.type);
           buildContext(plan, nextStep.index);
-          const llmClient = createLLMClient({ provider: "ollama", baseUrl: "", model: selectedModel.model });
           let responseText = "";
-          for await (const chunk of llmClient.generateStream({ messages: [] })) {
-            responseText += chunk;
-          }
-          const parsed = parseAgentResponse(responseText);
-          if (!parsed) throw new Error("LLM returned unparseable response");
+          let parsed = await this.tryWithRetry({ messages: [] }, selectedModel.model);
+          if (!parsed) throw new Error("LLM returned unparseable response after retries");
           const resultSummary = parsed.summary ?? "completed";
           const artifactPath = parsed.artifact ?? null;
           nextStep.status = "done";
+          plan.currentStepIndex = nextStep.index;
           nextStep.resultSummary = resultSummary;
           nextStep.artifactPath = artifactPath;
+          if (!plan.steps.some((s) => s.status === "pending")) {
+            plan.status = "completed";
+          }
           if (this._stateManager) {
             this._stateManager.savePlan("out", plan);
             try {
-              const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath);
+              const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath, nextStep.description);
               this._stateManager.saveCheckpoint("out", cp);
             } catch (_err) {
             }
           }
           const artifactMsg = parsed.artifact ? `Artifact: ${parsed.artifact}` : "";
+          this._chatView.show(`${artifactMsg} Done.`, artifactPath);
+          try {
+            this._chatView.showPlanOverview(plan);
+          } catch (_err) {
+          }
           return { status: "completed", message: `${artifactMsg} Done.`, artifactPath };
         } catch (err) {
           if (!this._context || !this._context.logError) {
@@ -326,7 +433,7 @@ function cleanup() {
 }
 cleanup();
 var failures = 0;
-async function check(name, fn) {
+async function checkAsync(name, fn) {
   try {
     await fn();
     console.log(`  \u2713 ${name}`);
@@ -337,7 +444,7 @@ async function check(name, fn) {
     throw err;
   }
 }
-await check("executeNextStep saves a checkpoint after successfully completing a step", async () => {
+await checkAsync("executeNextStep saves a checkpoint after successfully completing a step", async () => {
   const { AgentOrchestrator: AgentOrchestrator2, ModelSelector: ModelSelector3, MockStateManager: MockStateManager2 } = await Promise.resolve().then(() => (init_AgentOrchestrator(), AgentOrchestrator_exports));
   const { createPlan: createPlan2 } = await Promise.resolve().then(() => (init_PlanModel(), PlanModel_exports));
   const plan = createPlan2("b1-plan-1", "Test task");
@@ -355,7 +462,7 @@ await check("executeNextStep saves a checkpoint after successfully completing a 
   await agent.executeNextStep(plan);
   if (!sm.savedCheckpoint) throw new Error("checkpoint was NOT saved after executeNextStep");
 });
-await check("checkpoint contains correct planId and stepIndex (last completed step)", async () => {
+await checkAsync("checkpoint contains correct planId and stepIndex (last completed step)", async () => {
   const { AgentOrchestrator: AgentOrchestrator2, ModelSelector: ModelSelector3, MockStateManager: MockStateManager2 } = await Promise.resolve().then(() => (init_AgentOrchestrator(), AgentOrchestrator_exports));
   const { createPlan: createPlan2 } = await Promise.resolve().then(() => (init_PlanModel(), PlanModel_exports));
   const plan = createPlan2("b1-plan-2", "Test task");
@@ -373,7 +480,7 @@ await check("checkpoint contains correct planId and stepIndex (last completed st
   if (sm.savedCheckpoint.planId !== "b1-plan-2") throw new Error(`planId mismatch: ${sm.savedCheckpoint.planId}`);
   if (sm.savedCheckpoint.stepIndex !== 0) throw new Error(`stepIndex mismatch: ${sm.savedCheckpoint.stepIndex}`);
 });
-await check("checkpoint history includes the new artifact reference", async () => {
+await checkAsync("checkpoint history includes the new artifact reference", async () => {
   const { AgentOrchestrator: AgentOrchestrator2, ModelSelector: ModelSelector3, MockStateManager: MockStateManager2 } = await Promise.resolve().then(() => (init_AgentOrchestrator(), AgentOrchestrator_exports));
   const { createPlan: createPlan2 } = await Promise.resolve().then(() => (init_PlanModel(), PlanModel_exports));
   const plan = createPlan2("b1-plan-3", "Test task");
@@ -390,7 +497,7 @@ await check("checkpoint history includes the new artifact reference", async () =
   await agent.executeNextStep(plan);
   if (!sm.savedCheckpoint.history || sm.savedCheckpoint.history.length === 0) throw new Error("checkpoint history is empty");
 });
-await check("on failure path, no checkpoint is saved (partial state not persisted)", async () => {
+await checkAsync("on failure path, no checkpoint is saved (partial state not persisted)", async () => {
   const { AgentOrchestrator: AgentOrchestrator2, ModelSelector: ModelSelector3, MockStateManager: MockStateManager2 } = await Promise.resolve().then(() => (init_AgentOrchestrator(), AgentOrchestrator_exports));
   const { createPlan: createPlan2 } = await Promise.resolve().then(() => (init_PlanModel(), PlanModel_exports));
   const plan = createPlan2("b1-plan-4", "Test task");

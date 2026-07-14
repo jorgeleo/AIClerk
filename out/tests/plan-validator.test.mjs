@@ -35,9 +35,20 @@ function makePlan(id, status, taskDescription, currentStepIndex = -1, steps = []
     taskDescription,
     currentStepIndex,
     steps,
+    /** Return first pending step *after* currentStepIndex (J3). */
     getPendingStep() {
-      const pending = this.steps.find((s) => s.status === "pending");
-      return pending;
+      const idx = this.currentStepIndex;
+      return this.steps.find((s) => s.status === "pending" && s.index > idx);
+    },
+    toJSON() {
+      return {
+        id: this.id,
+        createdAt: this.createdAt,
+        status: this.status,
+        taskDescription: this.taskDescription,
+        currentStepIndex: this.currentStepIndex,
+        steps: this.steps
+      };
     }
   };
 }

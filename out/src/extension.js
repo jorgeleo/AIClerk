@@ -38,18 +38,24 @@ exports.deactivate = deactivate;
 const vscode = __importStar(require("vscode"));
 const AgentOrchestrator_1 = require("./orchestrator/AgentOrchestrator");
 const ChatWebView_1 = require("./ui/ChatWebView");
+const InlineCompletionProvider_1 = require("./ui/InlineCompletionProvider");
+const SettingsReader_1 = require("./settings/SettingsReader");
 let orchestrator;
 const outputChannel = vscode.window.createOutputChannel('AIClerk', { log: true });
+let config = (0, SettingsReader_1.readAgentConfig)();
 function activate(context) {
     console.log('AIClerk extension activated');
     const chatView = new ChatWebView_1.ChatWebView();
+    // Register inline completion provider (G1).
+    const inlineProvider = new InlineCompletionProvider_1.InlineCompletionProvider(config.modelProvider.baseUrl);
+    context.subscriptions.push(vscode.languages.registerInlineCompletionItemProvider('*', inlineProvider));
     context.subscriptions.push(vscode.commands.registerCommand('aiclerk.openChatView', () => {
         if (orchestrator) {
             orchestrator.stop();
             orchestrator.dispose();
         }
         try {
-            orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView);
+            orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView, undefined, undefined, config);
         }
         catch (_err) { /* handled */ }
     }), vscode.commands.registerCommand('aiclerk.startPlan', async () => {
@@ -60,7 +66,7 @@ function activate(context) {
             return;
         try {
             if (!orchestrator)
-                orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView);
+                orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView, undefined, undefined, config);
             await orchestrator.startPlan(taskDescription);
         }
         catch (err) {

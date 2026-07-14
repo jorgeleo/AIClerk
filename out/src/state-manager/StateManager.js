@@ -34,15 +34,39 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.StateManager = void 0;
-exports.loadPlan = loadPlan;
 exports.savePlan = savePlan;
-exports.loadCheckpoint = loadCheckpoint;
 exports.saveCheckpoint = saveCheckpoint;
+exports.loadPlan = loadPlan;
+exports.loadCheckpoint = loadCheckpoint;
 const path = __importStar(require("node:path"));
 const FileManager_1 = require("./FileManager");
 const PlanModel_1 = require("./PlanModel");
+const Artifacts_1 = require("../config/Artifacts");
 const PLAN_FILE = 'agent-plan.json';
 const CP_FILE = 'agent-checkpoint.json';
+/** Ensure directory and write file; retries once after 50ms delay on failure. */
+function saveWithRetry(dir, primary, content) {
+    // I3: ensure artifacts directory exists.
+    try {
+        (0, Artifacts_1.ensureArtifactsDir)(dir);
+    }
+    catch (_err) { /* best-effort */ }
+    try {
+        (0, FileManager_1.writeFile)(primary, content);
+        return; // Success on first attempt.
+    }
+    catch (_err1) { /* fallback path below */ }
+    // One retry after short delay (I2 — fire-and-forget to keep sync API).
+    setTimeout(() => {
+        const backup = primary.replace('.json', '-backup.json');
+        try {
+            (0, FileManager_1.writeFile)(backup, content);
+        }
+        catch (_err2) {
+            console.warn('[AIClerk] both savePlan paths failed');
+        }
+    }, 50);
+}
 /** Load a plan JSON file from disk. */
 function loadPlan(dir) {
     const filePath = path.join(dir, PLAN_FILE);
@@ -53,10 +77,11 @@ function loadPlan(dir) {
         return null;
     }
 }
-/** Write a plan to disk. */
+/** Write a plan to disk (with retry logic — I2). */
 function savePlan(dir, plan) {
-    const filePath = path.join(dir, PLAN_FILE);
-    (0, FileManager_1.writeFile)(filePath, JSON.stringify(plan, null, 2));
+    const content = JSON.stringify(plan, null, 2);
+    const primary = path.join(dir, PLAN_FILE);
+    saveWithRetry(dir, primary, content);
 }
 /** Load a checkpoint from disk. */
 function loadCheckpoint(dir) {
@@ -68,10 +93,11 @@ function loadCheckpoint(dir) {
         return null;
     }
 }
-/** Write a checkpoint to disk. */
+/** Write a checkpoint to disk (with retry logic — I2). */
 function saveCheckpoint(dir, data) {
-    const filePath = path.join(dir, CP_FILE);
-    (0, FileManager_1.writeFile)(filePath, JSON.stringify(data, null, 2));
+    const content = JSON.stringify(data, null, 2);
+    const primary = path.join(dir, CP_FILE);
+    saveWithRetry(dir, primary, content);
 }
 /** Class wrapper matching the design doc API surface. */
 class StateManager {

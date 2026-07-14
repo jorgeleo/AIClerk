@@ -20,9 +20,9 @@ run('StateManager round-trips a plan and checkpoint end-to-end', () => {
   const plan = planMod.createPlan('integration-plan', 'Test task');
   plan.steps.push({ index: 0, type: 'plan', description: 'step one', status: 'done' });
 
-  // Save both to disk.
+  // Save both to disk. (I2: sync with fire-and-forget retry.)
   sm.savePlan(tmpDir, plan);
-  sm.saveCheckpoint(tmpDir, { planId: 'integration-plan', stepIndex: 1 });
+  sm.saveCheckpoint(tmpDir, { planId: 'integration-plan', stepIndex: 1 } as any);
 
   // Load them back.
   const loadedPlan = sm.loadPlan(tmpDir);

@@ -53,7 +53,7 @@ function cleanup() {
     const planMod = require('../src/state-manager/PlanModel');
     const plan = planMod.createPlan('integration-plan', 'Test task');
     plan.steps.push({ index: 0, type: 'plan', description: 'step one', status: 'done' });
-    // Save both to disk.
+    // Save both to disk. (I2: sync with fire-and-forget retry.)
     sm.savePlan(tmpDir, plan);
     sm.saveCheckpoint(tmpDir, { planId: 'integration-plan', stepIndex: 1 });
     // Load them back.

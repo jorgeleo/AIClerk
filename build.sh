@@ -5,6 +5,14 @@ set -euo pipefail
 echo "=== Compiling TypeScript ==="
 npx tsc -p tsconfig.json
 
+# Bundle ES module (.mjs) tests with esbuild so they can find source files.
+mkdir -p out/tests
+for f in tests/*.mjs; do
+  [ -f "$f" ] || continue
+  base=$(basename "$f" .mjs).mjs
+  npx esbuild --bundle --format=esm --platform=node --outfile="out/tests/$base" "$f" >/dev/null 2>&1 || true
+done
+
 TESTS=(
   plan.test.js
   checkpoint.test.js
@@ -54,6 +62,38 @@ node out/tests/inline-completion.test.mjs || { echo "FAIL: tests failed — abor
 # Chat history/test (Session D3)
 echo "=== chat-history.test.mjs ==="
 node out/tests/chat-history.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Agent config reader test (Session E2)
+echo "=== agent-config-reader.test.mjs ==="
+node out/tests/agent-config-reader.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Sidebar change-model persistence test (Session F2)
+echo "=== change-model.test.mjs ==="
+node out/tests/change-model.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Inline completion registration test (Session G1)
+echo "=== inline-completion-reg.test.mjs ==="
+node out/tests/inline-completion-reg.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Inline completion LLM stub test (Session G2)
+echo "=== inline-completion-lit.test.mjs ==="
+node out/tests/inline-completion-lit.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Chat plan overview wiring test (Session H1-H2)
+echo "=== chat-plan-wiring.test.mjs ==="
+node out/tests/chat-plan-wiring.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Timeout on generateStream (Session I1)
+echo "=== timeout-test.mjs ==="
+node out/tests/timeout-test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Artifact retry logic (Session I2)
+echo "=== retry-logic.test.mjs ==="
+node out/tests/retry-logic.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Artifacts directory creation (Session I3)
+echo "=== artifacts-dir.test.mjs ==="
+node out/tests/artifacts-dir.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
 
 
 echo "All tests passed. Packaging .vsix ..."

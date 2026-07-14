@@ -21,6 +21,7 @@ export interface Plan {
   currentStepIndex: number;
   steps: PlanStep[];
   getPendingStep(): PlanStep | undefined;
+  toJSON(): Record<string, unknown>;
 }
 
 /** Create a new plan with defaults. */
@@ -56,9 +57,21 @@ function makePlan(
     currentStepIndex,
     steps,
 
+    /** Return first pending step *after* currentStepIndex (J3). */
     getPendingStep() {
-      const pending = this.steps.find((s) => s.status === 'pending');
-      return pending;
+      const idx = this.currentStepIndex;
+      return this.steps.find((s) => s.status === 'pending' && s.index > idx);
+    },
+
+    toJSON(): Record<string, unknown> {
+      return {
+        id: this.id,
+        createdAt: this.createdAt,
+        status: this.status,
+        taskDescription: this.taskDescription,
+        currentStepIndex: this.currentStepIndex,
+        steps: this.steps,
+      };
     },
   };
 }

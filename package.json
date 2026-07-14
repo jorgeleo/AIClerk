@@ -7,7 +7,9 @@
   "engines": {
     "vscode": "^1.96.0"
   },
-  "categories": ["Other"],
+  "categories": [
+    "Other"
+  ],
   "main": "./out/extension.js",
   "activationEvents": [],
   "contributes": {
@@ -30,7 +32,10 @@
       "properties": {
         "agent.modelProvider.type": {
           "type": "string",
-          "enum": ["ollama", "lm-studio"],
+          "enum": [
+            "ollama",
+            "lm-studio"
+          ],
           "default": "ollama",
           "description": "LLM inference provider."
         },
@@ -50,17 +55,26 @@
           "description": "Automatically select the best model for each step type."
         },
         "agent.modelSelection.customModels.planner": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null,
           "description": "Override model used for planning steps (null = auto-select)."
         },
         "agent.modelSelection.customModels.coder": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null,
           "description": "Override model used for code-generation steps (null = auto-select)."
         },
         "agent.modelSelection.customModels.inline": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "default": null,
           "description": "Override model used for inline completion (null = fastest available)."
         },
@@ -88,8 +102,9 @@
     "watch": "tsc --watch -p ./"
   },
   "devDependencies": {
-    "@types/vscode": "^1.96.0",
     "@types/node": "^22.0.0",
+    "@types/vscode": "^1.96.0",
+    "esbuild": "^0.28.1",
     "typescript": "^5.7.0"
   }
 }

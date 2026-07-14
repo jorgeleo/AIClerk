@@ -24,10 +24,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 async function appendFile2(filePath, content) {
   const dir = path.dirname(filePath);
-  await new Promise((resolve) => fs.mkdir(dir, { recursive: true }, resolve));
-  return new Promise((resolve, reject) => {
-    fs.appendFile(filePath, content, "utf-8", (err) => err ? reject(err) : resolve());
-  });
+  await new Promise((resolve) => fs.mkdir(dir, { recursive: true }, () => resolve(void 0)));
+  return new Promise((resolve, reject) => fs.appendFile(filePath, content, "utf-8", (err) => err ? reject(err) : resolve()));
 }
 async function readFileSafe(filePath) {
   return new Promise((resolve, reject) => {
@@ -39,10 +37,8 @@ async function readFileSafe(filePath) {
 }
 async function writeFileSafe(filePath, content) {
   const dir = path.dirname(filePath);
-  await new Promise((resolve) => fs.mkdir(dir, { recursive: true }, resolve));
-  return new Promise((resolve, reject) => {
-    fs.writeFile(filePath, content, "utf-8", (err) => err ? reject(err) : resolve());
-  });
+  await new Promise((resolve) => fs.mkdir(dir, { recursive: true }, () => resolve(void 0)));
+  return new Promise((resolve, reject) => fs.writeFile(filePath, content, "utf-8", (err) => err ? reject(err) : resolve()));
 }
 var init_FileManager = __esm({
   "src/tool-registry/FileManager.ts"() {

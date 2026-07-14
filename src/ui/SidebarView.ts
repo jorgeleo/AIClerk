@@ -1,15 +1,40 @@
 import * as vscode from 'vscode';
+import { fetchAvailableModels, DEFAULT_OLLAMA_URL } from './model-utils.js';
+
+export interface SidebarViewOptions {
+  ollamaBaseUrl?: string;
+}
 
 /** Extension sidebar showing model info and current step status. */
 export class SidebarView implements vscode.WebviewViewProvider {
   private _view: vscode.WebviewView | null = null;
+  private _models: string[] = [];
+  private _options: SidebarViewOptions;
 
-  resolveWebviewView(webviewView: vscode.WebviewView): void {
+  constructor(options?: SidebarViewOptions) {
+    this._options = options ?? {};
+  }
+
+  async resolveWebviewView(webviewView: vscode.WebviewView): Promise<void> {
     this._view = webviewView;
     webviewView.webview.options = { enableScripts: true };
 
-    const models = ['qwen2.5-coder:7b', 'codestral:latest', 'llama-3.1:8b'];
-    webviewView.webview.html = this.renderSidebar(models);
+    // Fetch available models from Ollama API.
+    const baseUrl = this._options.ollamaBaseUrl ?? DEFAULT_OLLAMA_URL;
+    this._models = await fetchAvailableModels(baseUrl);
+
+    webviewView.webview.html = this.renderSidebar(this._models);
+  }
+
+  /** Refresh the model list by re-fetching from Ollama API. */
+  async refreshModels(): Promise<void> {
+    const baseUrl = this._options.ollamaBaseUrl ?? DEFAULT_OLLAMA_URL;
+    this._models = await fetchAvailableModels(baseUrl);
+
+    // Re-render with updated models.
+    if (this._view) {
+      this._view.webview.html = this.renderSidebar(this._models);
+    }
   }
 
   private renderSidebar(models: string[]): string {
@@ -20,8 +45,8 @@ export class SidebarView implements vscode.WebviewViewProvider {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createSidebarView(context: vscode.ExtensionContext): any {
-  const sidebar = new SidebarView();
+export function createSidebarView(context: vscode.ExtensionContext, options?: SidebarViewOptions): any {
+  const sidebar = new SidebarView(options);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar),
   );

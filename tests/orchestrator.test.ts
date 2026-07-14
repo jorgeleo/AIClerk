@@ -70,3 +70,82 @@ run('executeNextStep fails the plan when LLM throws', async () => {
     // Good — error expected.
   }
 });
+
+// C3: currentStepIndex increment after step completes
+run('executeNextStep increments plan.currentStepIndex on success', async () => {
+  const orchestrator = require('../src/orchestrator/AgentOrchestrator');
+  
+  const plan = createPlan('c3-plan-1', 'Test task');
+  plan.status = 'executing';
+  plan.steps.push({ index: 2, type: 'code-gen', description: 'step', status: 'pending' });
+
+  const mockSM = new orchestrator.MockStateManager();
+  const selector = new orchestrator.ModelSelector({ autoSwitch: true });
+  const chatView = { show: () => {} };
+  const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
+
+  await agent.executeNextStep(plan);
+
+  if (plan.currentStepIndex !== 2) throw new Error(`expected currentStepIndex=2, got ${plan.currentStepIndex}`);
+});
+
+// C3: plan status transitions to 'completed' when all steps done
+run('executeNextStep sets plan.status to completed when no pending steps remain', async () => {
+  const orchestrator = require('../src/orchestrator/AgentOrchestrator');
+  
+  // Single-step plan.
+  let plan = createPlan('c3-plan-2', 'Test task');
+  (plan.status as any) = 'executing';
+  plan.steps.push({ index: 0, type: 'plan', description: 'only step', status: 'pending' });
+
+  const mockSM = new orchestrator.MockStateManager();
+  const selector = new orchestrator.ModelSelector({ autoSwitch: true });
+  const chatView = { show: () => {} };
+  const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
+
+  await agent.executeNextStep(plan);
+
+  if (plan.status !== 'completed') throw new Error(`expected status=completed, got ${plan.status}`);
+});
+
+// C3: plan stays executing when more steps remain
+run('executeNextStep leaves plan as executing when pending steps remain', async () => {
+  const orchestrator = require('../src/orchestrator/AgentOrchestrator');
+  
+  const plan = createPlan('c3-plan-3', 'Test task');
+  plan.status = 'executing';
+  // Add two pending steps.
+  plan.steps.push({ index: 0, type: 'plan', description: 'step 1', status: 'pending' });
+  plan.steps.push({ index: 1, type: 'code-gen', description: 'step 2', status: 'pending' });
+
+  const mockSM = new orchestrator.MockStateManager();
+  const selector = new orchestrator.ModelSelector({ autoSwitch: true });
+  const chatView = { show: () => {} };
+  const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
+
+  await agent.executeNextStep(plan);
+
+  if (plan.status !== 'executing') throw new Error(`expected status=executing, got ${plan.status}`);
+});
+
+// C3: chat view receives artifact path on step completion
+run('executeNextStep passes artifact to chat view', async () => {
+  const orchestrator = require('../src/orchestrator/AgentOrchestrator');
+  
+  let showMsg = '';
+  let showArtifact: string | null | undefined;
+
+  const plan = createPlan('c3-plan-4', 'Test task');
+  plan.status = 'executing';
+  plan.steps.push({ index: 0, type: 'code-gen', description: 'step', status: 'pending' });
+
+  const mockSM = new orchestrator.MockStateManager();
+  const selector = new orchestrator.ModelSelector({ autoSwitch: true });
+  const chatView = { show: (msg: string, artifact?: string | null) => { showMsg = msg; showArtifact = artifact; } };
+  const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
+
+  await agent.executeNextStep(plan);
+
+  if (!showMsg.includes('Done')) throw new Error(`chat message unexpected: ${showMsg}`);
+  if (showArtifact !== 'step_output') throw new Error(`expected artifact=step_output, got ${showArtifact}`);
+});

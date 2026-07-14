@@ -35,11 +35,15 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.InlineCompletionProvider = void 0;
 const vscode = __importStar(require("vscode"));
+const inline_context_js_1 = require("./inline-context.js");
 /** Lightweight inline completion provider using a fast model for suggestions. */
 class InlineCompletionProvider {
-    async provideInlineCompletionItems(_document, position, _context) {
+    async provideInlineCompletionItems(document, position, _context) {
+        const contextStr = (0, inline_context_js_1.buildInlineContext)(document.lineCount, (idx) => document.lineAt(idx).text, document.uri.toString(true), position.line);
         // In a real implementation this would send the current context to getFastModel().
-        const suggestion = new vscode.InlineCompletionItem('// TODO: generate from model', new vscode.Range(position, position));
+        // For now return a placeholder suggestion.
+        const suggestionText = `// Auto-suggestion for ${document.uri.toString(true)}`;
+        const suggestion = new vscode.InlineCompletionItem(suggestionText, new vscode.Range(position, position));
         return new vscode.InlineCompletionList([suggestion]);
     }
     handleAccepted(_item) { }

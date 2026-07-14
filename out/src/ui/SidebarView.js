@@ -36,16 +36,30 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.SidebarView = void 0;
 exports.createSidebarView = createSidebarView;
 const vscode = __importStar(require("vscode"));
+const model_utils_js_1 = require("./model-utils.js");
 /** Extension sidebar showing model info and current step status. */
 class SidebarView {
-    constructor() {
+    constructor(options) {
         this._view = null;
+        this._models = [];
+        this._options = options ?? {};
     }
-    resolveWebviewView(webviewView) {
+    async resolveWebviewView(webviewView) {
         this._view = webviewView;
         webviewView.webview.options = { enableScripts: true };
-        const models = ['qwen2.5-coder:7b', 'codestral:latest', 'llama-3.1:8b'];
-        webviewView.webview.html = this.renderSidebar(models);
+        // Fetch available models from Ollama API.
+        const baseUrl = this._options.ollamaBaseUrl ?? model_utils_js_1.DEFAULT_OLLAMA_URL;
+        this._models = await (0, model_utils_js_1.fetchAvailableModels)(baseUrl);
+        webviewView.webview.html = this.renderSidebar(this._models);
+    }
+    /** Refresh the model list by re-fetching from Ollama API. */
+    async refreshModels() {
+        const baseUrl = this._options.ollamaBaseUrl ?? model_utils_js_1.DEFAULT_OLLAMA_URL;
+        this._models = await (0, model_utils_js_1.fetchAvailableModels)(baseUrl);
+        // Re-render with updated models.
+        if (this._view) {
+            this._view.webview.html = this.renderSidebar(this._models);
+        }
     }
     renderSidebar(models) {
         return `<!DOCTYPE html>
@@ -55,8 +69,8 @@ class SidebarView {
 }
 exports.SidebarView = SidebarView;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function createSidebarView(context) {
-    const sidebar = new SidebarView();
+function createSidebarView(context, options) {
+    const sidebar = new SidebarView(options);
     context.subscriptions.push(vscode.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar));
     return sidebar;
 }

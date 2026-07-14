@@ -36,23 +36,57 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ChatWebView = void 0;
 exports.createChatView = createChatView;
 const vscode = __importStar(require("vscode"));
+const chat_renderers_js_1 = require("./chat-renderers.js");
 /** Webview panel that displays plan progress and agent conversation. */
 class ChatWebView {
     constructor() {
         this._view = null;
+        this._messages = [];
     }
+    /** Show a step result message (appends to history). */
     show(message, artifactPath) {
+        const msg = { role: 'agent', content: message, artifactPath };
+        this._messages.push(msg);
+        this.render();
+    }
+    /** Show a user message (appends to history). */
+    showUserMessage(message) {
+        const msg = { role: 'user', content: message };
+        this._messages.push(msg);
+        this.render();
+    }
+    /** Render the plan overview with progress bar. */
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    showPlanOverview(plan) {
         if (!this._view) {
             this._view = vscode.window.createWebviewPanel('aiclerk.chat', 'AIClerk Chat', vscode.ViewColumn.One, { enableScripts: true });
             this._view.onDidDispose(() => { this._view = null; });
         }
-        let body = `<h2>AIClerk</h2><p>${this.escapeHtml(message)}</p>`;
-        if (artifactPath)
-            body += `<div style="background:#eee;padding:8px;border-radius:4px;">Artifact: ${this.escapeHtml(artifactPath)}</div>`;
-        this._view.webview.html = `<!DOCTYPE html><html><body style="font-family:var(--vscode-font-family);padding:16px;">${body}</body></html>`;
+        // Build plan-like object from whatever fields the plan has.
+        const totalSteps = (plan.steps || []).length;
+        const completedSteps = (plan.steps || []).filter((s) => s.status === 'done' || s.status === 'completed').length;
+        const html = (0, chat_renderers_js_1.buildPlanOverviewHTML)({
+            status: plan.status,
+            totalSteps,
+            completedSteps,
+            steps: plan.steps ?? [],
+        });
+        this._view.webview.html = html;
+    }
+    render() {
+        if (!this._view) {
+            // First message — create panel.
+            this._view = vscode.window.createWebviewPanel('aiclerk.chat', 'AIClerk Chat', vscode.ViewColumn.One, { enableScripts: true });
+            this._view.onDidDispose(() => { this._view = null; });
+        }
+        let body = '<h2>AIClerk</h2>';
+        for (const msg of this._messages) {
+            body += (0, chat_renderers_js_1.buildMessageHTML)(msg);
+        }
+        const html = `<!DOCTYPE html><html><body style="font-family:var(--vscode-font-family);padding:16px;">${body}</body></html>`;
+        this._view.webview.html = html;
         this._view.reveal();
     }
-    escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
 }
 exports.ChatWebView = ChatWebView;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

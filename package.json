@@ -1,0 +1,95 @@
+{
+  "name": "aiclerk",
+  "displayName": "AIClerk",
+  "version": "0.1.0",
+  "publisher": "aiclerk",
+  "description": "AIClerk, a harness designed for local AI.",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": ["Other"],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiclerk.startPlan",
+        "title": "/agent start: Create and execute a new plan"
+      },
+      {
+        "command": "aiclerk.stopPlan",
+        "title": "/agent stop: Stop the current plan execution"
+      },
+      {
+        "command": "aiclerk.openChatView",
+        "title": "AIClerk: Open Chat Panel"
+      }
+    ],
+    "configuration": {
+      "title": "AIClerk",
+      "properties": {
+        "agent.modelProvider.type": {
+          "type": "string",
+          "enum": ["ollama", "lm-studio"],
+          "default": "ollama",
+          "description": "LLM inference provider."
+        },
+        "agent.modelProvider.baseUrl": {
+          "type": "string",
+          "default": "http://localhost:11434",
+          "description": "Base URL of the LLM server (Ollama or LM Studio)."
+        },
+        "agent.modelProvider.defaultModel": {
+          "type": "string",
+          "default": "qwen2.5-coder:7b",
+          "description": "Default model used when no step-specific override applies."
+        },
+        "agent.modelSelection.autoSwitch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically select the best model for each step type."
+        },
+        "agent.modelSelection.customModels.planner": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Override model used for planning steps (null = auto-select)."
+        },
+        "agent.modelSelection.customModels.coder": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Override model used for code-generation steps (null = auto-select)."
+        },
+        "agent.modelSelection.customModels.inline": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Override model used for inline completion (null = fastest available)."
+        },
+        "agent.maxStepsPerPlan": {
+          "type": "integer",
+          "default": 20,
+          "description": "Safety cap on the number of steps per plan."
+        },
+        "agent.contextWindowTokens": {
+          "type": "integer",
+          "default": 8196,
+          "description": "Maximum tokens for LLM context windows."
+        },
+        "agent.artifactStoragePath": {
+          "type": "string",
+          "default": "./artifacts",
+          "description": "Folder (relative to workspace) where plan artifacts are stored."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc --watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.96.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

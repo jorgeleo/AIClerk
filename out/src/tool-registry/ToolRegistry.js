@@ -45,10 +45,10 @@ function validatePath(workspaceRoot, filePath) {
         throw new Error(`path outside workspace: ${filePath}`);
     }
 }
-/** Unified tool registry for agent operations. */
 class ToolRegistry {
-    constructor(workspaceRoot) {
+    constructor(workspaceRoot, browserConfig) {
         this._root = path.resolve(workspaceRoot);
+        this._browserEnabled = !!browserConfig?.enableBrowser;
     }
     /** Read a file (validates path is under workspace root). */
     async readFile(filePath) {
@@ -77,6 +77,29 @@ class ToolRegistry {
     /** Get current git status. */
     getGitStatus() {
         return (0, ShellExecutor_js_1.getGitStatus)();
+    }
+    // --- Browser Automation Tools (optional, gated by enableBrowser) ---
+    async navigateUrl(url) {
+        this._assertBrowserEnabled('navigateUrl');
+        console.warn('[aiclerk] navigateUrl not yet implemented — placeholder stub');
+    }
+    async clickElement(selector) {
+        this._assertBrowserEnabled('clickElement');
+        console.warn('[aiclerk] clickElement not yet implemented — placeholder stub');
+    }
+    async fillInput(selector, value) {
+        this._assertBrowserEnabled('fillInput');
+        console.warn('[aiclerk] fillInput not yet implemented — placeholder stub');
+    }
+    async evaluateScript(expression) {
+        this._assertBrowserEnabled('evaluateScript');
+        console.warn('[aiclerk] evaluateScript not yet implemented — placeholder stub');
+        return undefined;
+    }
+    _assertBrowserEnabled(method) {
+        if (!this._browserEnabled) {
+            throw new Error(`Browser tools disabled (${method}). Enable via agent.enableBrowser config.`);
+        }
     }
 }
 exports.ToolRegistry = ToolRegistry;

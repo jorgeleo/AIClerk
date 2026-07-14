@@ -145,6 +145,57 @@ class AgentOrchestrator {
     _createLLMClient(config) {
         return (0, LLMClientFactory_1.createLLMClient)(config);
     }
+    /** Regenerate remaining plan steps when the current step fails (Task 5: §10 Future). */
+    async regenerateSteps() {
+        const plan = this.currentPlan;
+        if (!plan)
+            return null;
+        // Notify chat view of regeneration start.
+        try {
+            this._chatView.show('Regenerating plan...');
+        }
+        catch (_err) { }
+        // Build context: completed steps + failure info.
+        const completedSteps = plan.steps
+            .filter(s => s.status === 'done')
+            .map(s => `[Step ${s.index}] Done — ${s.resultSummary || '(completed)'}`);
+        const prompt = (`You are a planning agent. The user wants to accomplish:\n\n"${plan.taskDescription}"\n\n` +
+            `Completed steps so far:\n${completedSteps.join('\n')}\n\n` +
+            'Generate new remaining steps as JSON array. Each step must have "type", "description", and "index" fields.\n' +
+            'Respond with only a JSON array of steps.');
+        // Call planner model with failure context.
+        let client;
+        try {
+            client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? '', model: 'planner-heavy' });
+        }
+        catch (_err) { }
+        if (client) {
+            let responseText = '';
+            const controller = new AbortController();
+            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+            try {
+                for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
+                    if (controller.signal.aborted)
+                        break;
+                    responseText += chunk;
+                }
+            }
+            catch (_abortErr) { }
+            const parsed = (0, ResponseParser_1.parseAgentResponse)(responseText);
+            if (parsed && Array.isArray(parsed.steps)) {
+                // Replace old steps with regenerated ones, preserving the currentStepIndex.
+                plan.steps = parsed.steps;
+                return plan;
+            }
+        }
+        // Regeneration failed — mark remaining (non-done) steps as failed and set status to 'failed'.
+        for (const s of plan.steps) {
+            if (s.status !== 'done')
+                s.status = 'failed';
+        }
+        plan.status = 'failed';
+        return null;
+    }
     /** Build the prompt used when asking the LLM to generate plan steps. */
     buildPlanningPrompt(taskDescription) {
         return (`You are a planning agent. The user wants to accomplish:\n\n"${taskDescription}"\n\n` +

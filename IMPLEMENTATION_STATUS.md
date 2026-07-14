@@ -37,6 +37,26 @@ State machine advancement, graceful failure, and mock-based orchestration all ve
 - README.md setup/usage docs
 - Final integration test (end-to-end 2-step execution with mocked LLM)
 
+### Session K — Browser Tools Stub (§3.6)
+**Tests:** browser-tools.test.mjs (4)  
+**Code:** ToolRegistry.ts updated with navigateUrl, clickElement, fillInput, evaluateScript stubs (gated by enableBrowser config).
+
+### Session L — Context Pruning (§10 Future)
+**Tests:** context-pruning.test.mjs (4)  
+**Code:** ContextBuilder.ts updated to accept `maxArtifactsInContext` via optional options parameter.
+
+### Session M — Import/Export Commands (§10 Future)
+**Tests:** import-export.test.mjs (4)  
+**Code:** state-manager/ImportExport.ts with exportPlan() and importPlan().
+
+### Session N — Git-Aware Branch Creation (§10 Future)
+**Tests:** branch-creation.test.mjs (3)  
+**Code:** tool-registry/GitOps.ts with createPlanBranch, mergePlanBranch, deleteBranch.
+
+### Session O — Plan Regeneration on Step Failure (§10 Future)
+**Tests:** regenerate-plan.test.mjs (4)  
+**Code:** AgentOrchestrator.regenerateSteps() method added to the orchestrator.
+
 ## Test Suite Summary
 
 | Test file | Tests | Status |

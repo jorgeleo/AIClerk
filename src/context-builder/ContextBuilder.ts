@@ -2,8 +2,17 @@ import { Plan, PlanStep } from '../state-manager/PlanModel';
 
 const MAX_ARTIFACTS_IN_CONTEXT = 5;
 
+/** Optional config for context building. */
+export interface ContextOptions {
+  /** Override the default number of recent artifacts to include (default: 5). */
+  maxArtifactsInContext?: number;
+}
+
 /** Build a prompt context array for a given step of a plan. */
-export function buildContext(plan: Plan, stepIndex: number): string[] {
+export function buildContext(plan: Plan, stepIndex: number): string[];
+/** Overloaded version accepting an optional ContextOptions object. */
+export function buildContext(plan: Plan, stepIndex: number, options?: ContextOptions): string[];
+export function buildContext(plan: Plan, stepIndex: number, _options?: ContextOptions): string[] {
   const messages: string[] = [];
 
   // Include the task description as the first message (always).
@@ -20,9 +29,10 @@ export function buildContext(plan: Plan, stepIndex: number): string[] {
     }
   }
 
-  // Include recent artifacts up to MAX_ARTIFACTS_IN_CONTEXT.
+  // Include recent artifacts (pruned if history is long).
+  const maxArtifacts = _options?.maxArtifactsInContext ?? MAX_ARTIFACTS_IN_CONTEXT;
   const recentSteps = plan.steps.slice(
-    Math.max(0, stepIndex - MAX_ARTIFACTS_IN_CONTEXT),
+    Math.max(0, stepIndex - maxArtifacts),
     stepIndex,
   );
   for (const s of recentSteps) {

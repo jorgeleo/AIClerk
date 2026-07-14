@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+out/
+dist/
+vscode-coding-agent-*.vsix
+*.vsix
+
+# TypeScript compiler
+tsconfig.tsbuildinfo
+
+# VS Code settings (per-workspace)
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Artifacts directory (generated per-plan artifacts, not checked in)
+artifacts/
+state/
+
+# Plan and checkpoint data (runtime state)
+agent-plan.json
+checkpoints.json
+*.checkpoint.json
+*.plan-backup.json
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

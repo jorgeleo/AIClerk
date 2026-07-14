@@ -48,9 +48,38 @@ A lightweight VS Code extension that runs a structured planning agent over local
   "history": [                      // recent artifacts for context
     {"index": 1, "artifact_path": "artifacts/step_1.diff"},
     {"index": 2, "artifact_path": "artifacts/step_2.test-output.txt"}
-  ]
+  ],
+  "state_snapshot": {               // key-value state at this checkpoint
+    "current_file": "...",          // last edited file (for context restoration)
+    "variables": {                  // arbitrary KV store for step-to-step data
+      "last_commit_sha": "abc123"
+    }
+  },
+  "state_hash": "sha256-of-state-dir"  // quick integrity check on state/ dir
 }
 ```
+
+### State Store (`state/` directory)
+A filesystem-native key-value store for variables the agent needs to track across steps. Files live in `state/<key>.json`.
+
+**File format:**
+```jsonc
+{
+  "value": "<any JSON serializable value>",
+  "updated_at": "iso-timestamp",
+  "version": 1
+}
+```
+
+**Access patterns:**
+- **Read:** `GET state/<key>` — returns the current value for the next step's context.
+- **Write:** `PUT state/<key>` — overwrites with new value and increment version.
+- **List:** `GET state/` — lists all keys (glob *.json).
+
+**Use cases in agent loop:**
+- Track which files have been modified across steps (`state/modified_files.json`)
+- Store intermediate results that persist between planning phases (`state/planning_results.json`)
+- Remember the last checkpoint position for resume-on-crash recovery
 
 ### Agent State Machine
 ```
@@ -149,8 +178,23 @@ Handles persistence of checkpoints and artifact writes.
 - Update plan JSON in place
 - Maintain file integrity (atomic writes) for checkpoint safety
 
+### State Store (`StateStore`)
+Manages the filesystem-native key-value store in `state/`. Read by ContextBuilder to inject relevant variables into prompts; written by Orchestrator after steps that produce stateful outputs.
+
+**Key methods:**
+```typescript
+class StateStore {
+  get(key: string): Promise<unknown>;         // read value or null
+  set(key: string, value: unknown): void;     // write + version bump
+  delete(key: string): void;                  // remove key file
+  list(): Promise<string[]>;                  // all keys in state/
+  snapshot(): StateSnapshot;                  // full dir → {keys[], hash}
+  restore(snapshot: StateSnapshot): void;     // reconstruct from checkpoint
+}
+```
+
 ### Tool Registry (`ToolRegistry`)
-Executes filesystem operations and shell commands.
+Executes filesystem operations, shell commands, and browser automation.
 
 **Current tool set:**
 ```typescript
@@ -160,10 +204,18 @@ interface Tools {
   appendFile: (path: string, content: string) => Promise<void>;
   runCommand: (command: string) => Promise<RunResult>;
   getGitStatus: () => Promise<string>;
+  
+  // Browser automation (optional — gated by config flag)
+  navigateUrl: (url: string) => Promise<void>;       // open page in headless browser
+  clickElement: (selector: string) => Promise<void>;  // interact with DOM element
+  fillInput: (selector: string, value: string) => void;
+  evaluateScript: (expression: string) => Promise<unknown>;
 }
 ```
 
-**Security note:** No sandboxing since we're local. Input validation on commands only — no regex injection of arbitrary code. For `runCommand`, validate against a whitelist if needed, but generally trust user's own system since it's their machine running locally.
+**Browser integration:** Uses a headless browser engine (e.g., Playwright). Enabled only when `agent.enableBrowser` is true in settings. Browser tool runs isolated from workspace filesystem — no file access unless explicitly granted via additional tools.
+
+**Security note:** No sandboxing since we're local. Input validation on commands only — no regex injection of arbitrary code. For `runCommand`, validate against a whitelist if needed, but generally trust user's own system since it's their machine running locally. Browser tool runs with restricted permissions (no file writes unless explicitly enabled).
 
 ## 4. UI Layer
 
@@ -221,7 +273,13 @@ When user types and hits Tab:
     "checkpointInterval": "auto"  // save after every step
     
     // Artifact management
-    "artifactStoragePath": "./artifacts"  // relative to workspace
+    "artifactStoragePath": "./artifacts",       // relative to workspace
+    
+    // State store
+    "stateStoreEnabled": true,                  // enable state/ directory for KV persistence
+    
+    // Browser tool (optional — requires headless browser)
+    "enableBrowser": false                      // set true when browser automation is needed
   }
 }
 ```
@@ -306,15 +364,17 @@ coding-agent-vscode-extension/
 │   │   └── ArtifactLoader.ts       # Loads recent artifacts for context
 │   ├── state-manager/
 │   │   ├── StateManager.ts         # Persists checkpoints & plans
-│   │   └── PlanValidator.ts        # Validates plan structure
+│   │   ├── PlanValidator.ts        # Validates plan structure
+│   │   └── StateStore.ts           # Filesystem KV store (state/<key>.json)
 │   ├── tool-registry/
-│   │   ├── ToolRegistry.ts         # File I/O + shell commands
+│   │   ├── ToolRegistry.ts         # File I/O + shell commands + browser tools
 │   │   ├── FileManager.ts          # Safe file operations
 │   │   └── ShellExecutor.ts        # Command execution with validation
 │   └── ui/
 │       ├── ChatWebView.ts          # Main chat panel UI
 │       ├── InlineCompletionProvider.ts  # Tab completion for inline edits
 │       └── SidebarView.ts          # Extension sidebar (model selection, status)
+├── state/                        # KV store for variables across steps (state/<key>.json)
 ├── artifacts/                    # Generated per-plan artifacts
 ├── checkpoints.json              # Current execution checkpoint
 ├── agent-plan.json               # Active plan being executed

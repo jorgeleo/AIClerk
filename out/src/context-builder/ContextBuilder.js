@@ -2,8 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildContext = buildContext;
 const MAX_ARTIFACTS_IN_CONTEXT = 5;
-/** Build a prompt context array for a given step of a plan. */
-function buildContext(plan, stepIndex) {
+function buildContext(plan, stepIndex, _options) {
     const messages = [];
     // Include the task description as the first message (always).
     messages.push(`Task: ${plan.taskDescription}`);
@@ -19,8 +18,9 @@ function buildContext(plan, stepIndex) {
             messages.push(`[Step ${s.index}] Failed — ${s.resultSummary || '(no details)'}`);
         }
     }
-    // Include recent artifacts up to MAX_ARTIFACTS_IN_CONTEXT.
-    const recentSteps = plan.steps.slice(Math.max(0, stepIndex - MAX_ARTIFACTS_IN_CONTEXT), stepIndex);
+    // Include recent artifacts (pruned if history is long).
+    const maxArtifacts = _options?.maxArtifactsInContext ?? MAX_ARTIFACTS_IN_CONTEXT;
+    const recentSteps = plan.steps.slice(Math.max(0, stepIndex - maxArtifacts), stepIndex);
     for (const s of recentSteps) {
         if (!s.artifactPath)
             continue;

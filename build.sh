@@ -95,6 +95,26 @@ node out/tests/retry-logic.test.mjs || { echo "FAIL: tests failed — aborting b
 echo "=== artifacts-dir.test.mjs ==="
 node out/tests/artifacts-dir.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
 
+# Task 1: Browser tools stub (§3.6)
+echo "=== browser-tools.test.mjs ==="
+node out/tests/browser-tools.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Task 2: Context pruning (§10 Future)
+echo "=== context-pruning.test.mjs ==="
+node out/tests/context-pruning.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Task 3: Import/Export Commands (§10 Future)
+echo "=== import-export.test.mjs ==="
+node out/tests/import-export.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Task 4: Branch Creation (Task 5 in plan, §10 Future — Git-Aware)
+echo "=== branch-creation.test.mjs ==="
+node out/tests/branch-creation.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
+# Task 5: Plan Regeneration on Step Failure (§10 Future)
+echo "=== regenerate-plan.test.mjs ==="
+node out/tests/regenerate-plan.test.mjs || { echo "FAIL: tests failed — aborting build."; exit 1; }
+
 
 echo "All tests passed. Packaging .vsix ..."
 npx vsce package

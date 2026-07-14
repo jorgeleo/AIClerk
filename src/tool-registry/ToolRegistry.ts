@@ -12,11 +12,18 @@ function validatePath(workspaceRoot: string, filePath: string): void {
 }
 
 /** Unified tool registry for agent operations. */
+/** Optional browser automation config for ToolRegistry. */
+export interface BrowserConfig {
+  enableBrowser?: boolean;
+}
+
 export class ToolRegistry {
   private readonly _root: string;
+  private readonly _browserEnabled: boolean;
 
-  constructor(workspaceRoot: string) {
+  constructor(workspaceRoot: string, browserConfig?: BrowserConfig) {
     this._root = path.resolve(workspaceRoot);
+    this._browserEnabled = !!browserConfig?.enableBrowser;
   }
 
   /** Read a file (validates path is under workspace root). */
@@ -50,5 +57,36 @@ export class ToolRegistry {
   /** Get current git status. */
   getGitStatus(): Promise<string> {
     return getGitStatus();
+  }
+
+  // --- Browser Automation Tools (optional, gated by enableBrowser) ---
+
+  async navigateUrl(url: string): Promise<void> {
+    this._assertBrowserEnabled('navigateUrl');
+    console.warn('[aiclerk] navigateUrl not yet implemented — placeholder stub');
+  }
+
+  async clickElement(selector: string): Promise<void> {
+    this._assertBrowserEnabled('clickElement');
+    console.warn('[aiclerk] clickElement not yet implemented — placeholder stub');
+  }
+
+  async fillInput(selector: string, value: string): Promise<void> {
+    this._assertBrowserEnabled('fillInput');
+    console.warn('[aiclerk] fillInput not yet implemented — placeholder stub');
+  }
+
+  async evaluateScript(expression: string): Promise<unknown> {
+    this._assertBrowserEnabled('evaluateScript');
+    console.warn('[aiclerk] evaluateScript not yet implemented — placeholder stub');
+    return undefined;
+  }
+
+  private _assertBrowserEnabled(method: string): void {
+    if (!this._browserEnabled) {
+      throw new Error(
+        `Browser tools disabled (${method}). Enable via agent.enableBrowser config.`
+      );
+    }
   }
 }

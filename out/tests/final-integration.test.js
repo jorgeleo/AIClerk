@@ -82,4 +82,5 @@ function cleanup() {
         throw new Error('plan was not saved');
 });
 cleanup();
+process.exit(0);
 //# sourceMappingURL=final-integration.test.js.map

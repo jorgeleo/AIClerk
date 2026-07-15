@@ -117,7 +117,7 @@ var init_ResponseParser = __esm({
 });
 
 // src/context-builder/ContextBuilder.ts
-function buildContext(plan, stepIndex) {
+function buildContext(plan, stepIndex, _options) {
   const messages = [];
   messages.push(`Task: ${plan.taskDescription}`);
   for (let i = 0; i < stepIndex; i++) {
@@ -129,8 +129,9 @@ function buildContext(plan, stepIndex) {
       messages.push(`[Step ${s.index}] Failed \u2014 ${s.resultSummary || "(no details)"}`);
     }
   }
+  const maxArtifacts = _options?.maxArtifactsInContext ?? MAX_ARTIFACTS_IN_CONTEXT;
   const recentSteps = plan.steps.slice(
-    Math.max(0, stepIndex - MAX_ARTIFACTS_IN_CONTEXT),
+    Math.max(0, stepIndex - maxArtifacts),
     stepIndex
   );
   for (const s of recentSteps) {
@@ -309,7 +310,7 @@ var init_AgentOrchestrator = __esm({
       async callLLM(context, model) {
         const client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model });
         const controller = new AbortController();
-        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4);
+        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4).unref();
         let responseText = "";
         try {
           for await (const chunk of client.generateStream(context)) {
@@ -342,7 +343,7 @@ var init_AgentOrchestrator = __esm({
         if (client) {
           let responseText = "";
           const controller = new AbortController();
-          setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4);
+          setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4).unref();
           try {
             for await (const chunk of client.generateStream({ messages: [{ role: "user", content: prompt }] })) {
               if (controller.signal.aborted) break;
@@ -361,6 +362,52 @@ var init_AgentOrchestrator = __esm({
       /** Create an LLM client (overridable for tests). */
       _createLLMClient(config) {
         return createLLMClient(config);
+      }
+      /** Regenerate remaining plan steps when the current step fails (Task 5: §10 Future). */
+      async regenerateSteps() {
+        const plan = this.currentPlan;
+        if (!plan) return null;
+        try {
+          this._chatView.show("Regenerating plan...");
+        } catch (_err) {
+        }
+        const completedSteps = plan.steps.filter((s) => s.status === "done").map((s) => `[Step ${s.index}] Done \u2014 ${s.resultSummary || "(completed)"}`);
+        const prompt = `You are a planning agent. The user wants to accomplish:
+
+"${plan.taskDescription}"
+
+Completed steps so far:
+${completedSteps.join("\n")}
+
+Generate new remaining steps as JSON array. Each step must have "type", "description", and "index" fields.
+Respond with only a JSON array of steps.`;
+        let client;
+        try {
+          client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "", model: "planner-heavy" });
+        } catch (_err) {
+        }
+        if (client) {
+          let responseText = "";
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4).unref();
+          try {
+            for await (const chunk of client.generateStream({ messages: [{ role: "user", content: prompt }] })) {
+              if (controller.signal.aborted) break;
+              responseText += chunk;
+            }
+          } catch (_abortErr) {
+          }
+          const parsed = parseAgentResponse(responseText);
+          if (parsed && Array.isArray(parsed.steps)) {
+            plan.steps = parsed.steps;
+            return plan;
+          }
+        }
+        for (const s of plan.steps) {
+          if (s.status !== "done") s.status = "failed";
+        }
+        plan.status = "failed";
+        return null;
       }
       /** Build the prompt used when asking the LLM to generate plan steps. */
       buildPlanningPrompt(taskDescription) {

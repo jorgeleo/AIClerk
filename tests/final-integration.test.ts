@@ -50,3 +50,4 @@ run('End-to-end: create plan → execute 2 steps → verify artifacts on disk', 
 });
 
 cleanup();
+process.exit(0);

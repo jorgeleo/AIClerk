@@ -4,6 +4,10 @@
   "version": "0.1.0",
   "publisher": "aiclerk",
   "description": "AIClerk, a harness designed for local AI.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jorgevaras/aiclerk"
+  },
   "engines": {
     "vscode": "^1.96.0"
   },

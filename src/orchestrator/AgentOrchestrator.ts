@@ -124,7 +124,7 @@ export class AgentOrchestrator {
 
     // AbortController timeout (I1): default 60s, configurable via config.timeoutMs.
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+    setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
 
     let responseText = '';
     try {
@@ -165,7 +165,7 @@ export class AgentOrchestrator {
       let responseText = '';
       // I1: AbortController timeout for generateSteps too.
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+      setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
       try {
         for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
           if (controller.signal.aborted) break;
@@ -217,7 +217,7 @@ export class AgentOrchestrator {
     if (client) {
       let responseText = '';
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+      setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
       try {
         for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
           if (controller.signal.aborted) break;

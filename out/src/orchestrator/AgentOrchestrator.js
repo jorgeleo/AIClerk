@@ -84,7 +84,7 @@ class AgentOrchestrator {
         const client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model });
         // AbortController timeout (I1): default 60s, configurable via config.timeoutMs.
         const controller = new AbortController();
-        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
         let responseText = '';
         try {
             for await (const chunk of client.generateStream(context)) {
@@ -123,7 +123,7 @@ class AgentOrchestrator {
             let responseText = '';
             // I1: AbortController timeout for generateSteps too.
             const controller = new AbortController();
-            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
             try {
                 for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
                     if (controller.signal.aborted)
@@ -172,7 +172,7 @@ class AgentOrchestrator {
         if (client) {
             let responseText = '';
             const controller = new AbortController();
-            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+            setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
             try {
                 for await (const chunk of client.generateStream({ messages: [{ role: 'user', content: prompt }] })) {
                     if (controller.signal.aborted)

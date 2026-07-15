@@ -6,8 +6,12 @@ echo "=== Compiling TypeScript ==="
 npx tsc -p tsconfig.json
 
 TESTS=(
-  plan.test.js
+  artifact-writing.test.js
+  browser-engine.test.js
+  checkpoint-enhanced.test.js
+  checkpoint-recovery.test.js
   checkpoint.test.js
+  git-checkpoint.test.js
   file-io.test.js
   state-integration.test.js
   llm-client.test.js
@@ -15,6 +19,11 @@ TESTS=(
   model-selector.test.js
   response-parser.test.js
   orchestrator.test.js
+  context-wiring.test.js
+  plan-loop.test.js
+  settings-schema.test.js
+  sidebar-view.test.js
+  context-pruning.test.js
 )
 
 echo ""

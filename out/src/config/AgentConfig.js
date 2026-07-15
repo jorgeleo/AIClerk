@@ -6,11 +6,13 @@ exports.mergeConfig = mergeConfig;
 function createDefaultConfig() {
     return {
         modelProvider: { baseUrl: 'http://localhost:11434' },
-        modelSelection: { customCoder: 'coder-light' },
+        modelSelection: {},
         maxStepsPerPlan: 20,
         contextWindowTokens: 8_196,
         timeoutMs: 60_000,
         artifactStoragePath: './artifacts',
+        checkpointInterval: 'auto',
+        enableBrowser: false,
     };
 }
 /** Merge partial overrides into a base config (returns new object). */

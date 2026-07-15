@@ -5,7 +5,9 @@ export interface ModelProviderConfig {
 
 /** LLM model selection overrides per step-type (design §210). */
 export interface ModelSelectionConfig {
-  customCoder: string;
+  customPlanner?: string | null;
+  customCoder?: string | null;
+  customInline?: string | null;
 }
 
 /** Top-level agent configuration object. */
@@ -16,17 +18,21 @@ export interface AgentConfig {
   contextWindowTokens: number;
   timeoutMs: number;
   artifactStoragePath: string;
+  checkpointInterval: string;
+  enableBrowser: boolean;
 }
 
 /** Create a fully populated AgentConfig with design-spec defaults. */
 export function createDefaultConfig(): AgentConfig {
   return {
     modelProvider: { baseUrl: 'http://localhost:11434' },
-    modelSelection: { customCoder: 'coder-light' },
+    modelSelection: {},
     maxStepsPerPlan: 20,
     contextWindowTokens: 8_196,
     timeoutMs: 60_000,
     artifactStoragePath: './artifacts',
+    checkpointInterval: 'auto',
+    enableBrowser: false,
   };
 }
 

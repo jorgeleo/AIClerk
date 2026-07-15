@@ -45,10 +45,16 @@ function readAgentConfig() {
         const section = vscode.workspace.getConfiguration('agent');
         return (0, AgentConfig_1.mergeConfig)(defaults, {
             modelProvider: { baseUrl: section?.get('modelProvider.baseUrl') ?? defaults.modelProvider.baseUrl },
-            modelSelection: { customCoder: section?.get('modelSelection.customCoder') ?? defaults.modelSelection.customCoder },
+            modelSelection: {
+                customCoder: section?.get('modelSelection.customCoder') ?? defaults.modelSelection.customCoder,
+                customPlanner: section?.get('modelSelection.customModels.planner'),
+                customInline: section?.get('modelSelection.customModels.inline'),
+            },
             maxStepsPerPlan: typeof section?.get('maxStepsPerPlan') === 'number' ? Number(section.get('maxStepsPerPlan')) : defaults.maxStepsPerPlan,
             contextWindowTokens: typeof section?.get('contextWindowTokens') === 'number' ? Number(section.get('contextWindowTokens')) : defaults.contextWindowTokens,
             timeoutMs: typeof section?.get('timeoutMs') === 'number' ? Number(section.get('timeoutMs')) : defaults.timeoutMs,
+            checkpointInterval: section?.get('checkpointInterval') ?? defaults.checkpointInterval,
+            enableBrowser: !!section?.get('enableBrowser'),
         });
     }
     catch (_err) {

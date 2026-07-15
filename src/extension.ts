@@ -9,10 +9,25 @@ let orchestrator: AgentOrchestrator | undefined;
 const outputChannel = vscode.window.createOutputChannel('AIClerk', { log: true });
 let config: AgentConfig = readAgentConfig();
 
+function createOrchestrator(context: vscode.ExtensionContext): AgentOrchestrator | undefined {
+  try {
+    const smDir = vscode.workspace.rootPath ?? '.';
+    return new AgentOrchestrator(
+      context,
+      new ChatWebView(),
+      undefined, // MockStateManager — not used in production.
+      undefined,
+      config,
+      smDir as any,
+    );
+  } catch (_err) {
+    console.error('[AIClerk] Failed to create orchestrator:', _err);
+    return undefined;
+  }
+}
+
 export function activate(context: vscode.ExtensionContext) {
   console.log('AIClerk extension activated');
-
-  const chatView = new ChatWebView();
 
   // Register inline completion provider (G1).
   const inlineProvider = new InlineCompletionProvider(config.modelProvider.baseUrl);
@@ -23,9 +38,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('aiclerk.openChatView', () => {
       if (orchestrator) { orchestrator.stop(); orchestrator.dispose(); }
-      try {
-        orchestrator = new AgentOrchestrator(context, chatView, undefined, undefined, config);
-      } catch (_err) { /* handled */ }
+      orchestrator = createOrchestrator(context);
     }),
 
     vscode.commands.registerCommand('aiclerk.startPlan', async () => {
@@ -35,7 +48,8 @@ export function activate(context: vscode.ExtensionContext) {
       if (!taskDescription) return;
 
       try {
-        if (!orchestrator) orchestrator = new AgentOrchestrator(context, chatView, undefined, undefined, config);
+        orchestrator = createOrchestrator(context);
+        if (!orchestrator) throw new Error('Failed to initialize AIClerk');
         await orchestrator.startPlan(taskDescription);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -46,6 +60,12 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand('aiclerk.stopPlan', () => {
       if (orchestrator) orchestrator.stop();
+    }),
+
+    vscode.commands.registerCommand('aiclerk.showSidebar', () => {
+      vscode.window.showInformationMessage(
+        'AIClerk sidebar is registered. Open it from the sidebar menu (three dots) → Show Sidebar.',
+      );
     })
   );
 }

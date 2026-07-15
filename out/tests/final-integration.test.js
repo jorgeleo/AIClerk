@@ -46,9 +46,7 @@ function cleanup() {
     catch { }
 }
 (0, test_runner_1.run)('End-to-end: create plan → execute 2 steps → verify artifacts on disk', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const orchestrator = require('../src/orchestrator/AgentOrchestrator');
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const smModule = require('../src/state-manager/StateManager');
     const planMod = require('../src/state-manager/PlanModel');
     const plan = planMod.createPlan('final-test-plan', 'Build a data pipeline with DVC');
@@ -56,11 +54,16 @@ function cleanup() {
     // Add two steps.
     plan.steps.push({ index: 0, type: 'plan', description: 'Design schema', status: 'pending' });
     plan.steps.push({ index: 1, type: 'code-gen', description: 'Write pipeline code', status: 'pending' });
-    // Create a real state manager backed by our temp directory.
     const sm = new orchestrator.MockStateManager();
     const selector = new orchestrator.ModelSelector({ autoSwitch: true });
     const chatView = { show: () => { } };
     const agent = new orchestrator.AgentOrchestrator({}, chatView, sm, selector);
+    // Inject a fake LLM client so we don't hit real Ollama.
+    agent._mockLLMClient = {
+        generateStream() {
+            return (async function* () { yield JSON.stringify({ summary: 'done' }); })();
+        },
+    };
     // --- Step 1 ---
     const r1 = await agent.executeNextStep(plan);
     if (r1.status !== 'completed')

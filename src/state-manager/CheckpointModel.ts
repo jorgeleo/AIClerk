@@ -6,6 +6,8 @@ export interface CheckpointArtifact {
 export interface CheckpointData {
   planId: string;
   stepIndex: number;
+  stateSnapshot?: string;
+  stateHash?: string;
   activeContext?: ActiveContext;
   history: CheckpointArtifact[];
 }
@@ -23,6 +25,8 @@ export function createCheckpoint(planId: string, stepIndex: number) {
 export class Checkpoint implements CheckpointData {
   planId: string;
   stepIndex: number;
+  stateSnapshot?: string;
+  stateHash?: string;
   history: CheckpointArtifact[] = [];
 
   constructor(planId: string, stepIndex: number) {
@@ -36,6 +40,8 @@ export class Checkpoint implements CheckpointData {
       planId: this.planId,
       stepIndex: this.stepIndex,
       history: this.history,
+      stateSnapshot: this.stateSnapshot,
+      stateHash: this.stateHash,
     };
   }
 

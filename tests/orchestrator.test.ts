@@ -3,31 +3,30 @@ import { run } from './test-runner';
 import { createPlan, type PlanStep } from '../src/state-manager/PlanModel';
 
 run('executeNextStep advances step status to done when LLM succeeds', async () => {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
 
   const plan = createPlan('orch-test-1', 'Test task');
   plan.status = 'executing';
   plan.steps.push({ index: 0, type: 'plan', description: 'first step', status: 'pending' });
 
-  // Create a mock state manager that captures the saved plan.
   const mockSM = new orchestrator.MockStateManager();
-
   const selector = new orchestrator.ModelSelector({ autoSwitch: true });
   const chatView = { show: () => {} };
   const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
 
-  // Execute one step.
-  const result = await agent.executeNextStep(plan);
+  // Inject a fake LLM client.
+  (agent as any)._mockLLMClient = {
+    generateStream() {
+      return (async function* () { yield JSON.stringify({ summary: 'done' }); })();
+    },
+  };
 
+  const result = await agent.executeNextStep(plan);
   if (result.status !== 'completed') throw new Error('expected completed status');
-  // Verify the plan's step was updated in place.
-  const savedPlan = mockSM.savedPlan;
-  if (!savedPlan) throw new Error('plan not saved');
+  if (!mockSM.savedPlan) throw new Error('plan not saved');
 });
 
 run('executeNextStep throws when there is no pending step', async () => {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
 
   const plan = createPlan('orch-test-2', 'Test task');
@@ -44,12 +43,10 @@ run('executeNextStep throws when there is no pending step', async () => {
     throw new Error('expected to throw when no pending step');
   } catch (err: unknown) {
     if (!(err instanceof Error)) throw err;
-    // Good — error expected.
   }
 });
 
 run('executeNextStep fails the plan when LLM throws', async () => {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
 
   const plan = createPlan('orch-test-3', 'Test task');
@@ -67,14 +64,12 @@ run('executeNextStep fails the plan when LLM throws', async () => {
     throw new Error('expected to catch LLM failure');
   } catch (err: unknown) {
     if (!(err instanceof Error)) throw err;
-    // Good — error expected.
   }
 });
 
-// C3: currentStepIndex increment after step completes
 run('executeNextStep increments plan.currentStepIndex on success', async () => {
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
-  
+
   const plan = createPlan('c3-plan-1', 'Test task');
   plan.status = 'executing';
   plan.steps.push({ index: 2, type: 'code-gen', description: 'step', status: 'pending' });
@@ -84,16 +79,20 @@ run('executeNextStep increments plan.currentStepIndex on success', async () => {
   const chatView = { show: () => {} };
   const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
 
-  await agent.executeNextStep(plan);
+  // Inject a fake LLM client.
+  (agent as any)._mockLLMClient = {
+    generateStream() {
+      return (async function* () { yield JSON.stringify({ summary: 'done' }); })();
+    },
+  };
 
+  await agent.executeNextStep(plan);
   if (plan.currentStepIndex !== 2) throw new Error(`expected currentStepIndex=2, got ${plan.currentStepIndex}`);
 });
 
-// C3: plan status transitions to 'completed' when all steps done
 run('executeNextStep sets plan.status to completed when no pending steps remain', async () => {
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
-  
-  // Single-step plan.
+
   let plan = createPlan('c3-plan-2', 'Test task');
   (plan.status as any) = 'executing';
   plan.steps.push({ index: 0, type: 'plan', description: 'only step', status: 'pending' });
@@ -103,18 +102,21 @@ run('executeNextStep sets plan.status to completed when no pending steps remain'
   const chatView = { show: () => {} };
   const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
 
-  await agent.executeNextStep(plan);
+  (agent as any)._mockLLMClient = {
+    generateStream() {
+      return (async function* () { yield JSON.stringify({ summary: 'done' }); })();
+    },
+  };
 
+  await agent.executeNextStep(plan);
   if (plan.status !== 'completed') throw new Error(`expected status=completed, got ${plan.status}`);
 });
 
-// C3: plan stays executing when more steps remain
 run('executeNextStep leaves plan as executing when pending steps remain', async () => {
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
-  
+
   const plan = createPlan('c3-plan-3', 'Test task');
   plan.status = 'executing';
-  // Add two pending steps.
   plan.steps.push({ index: 0, type: 'plan', description: 'step 1', status: 'pending' });
   plan.steps.push({ index: 1, type: 'code-gen', description: 'step 2', status: 'pending' });
 
@@ -123,15 +125,19 @@ run('executeNextStep leaves plan as executing when pending steps remain', async 
   const chatView = { show: () => {} };
   const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
 
-  await agent.executeNextStep(plan);
+  (agent as any)._mockLLMClient = {
+    generateStream() {
+      return (async function* () { yield JSON.stringify({ summary: 'done' }); })();
+    },
+  };
 
+  await agent.executeNextStep(plan);
   if (plan.status !== 'executing') throw new Error(`expected status=executing, got ${plan.status}`);
 });
 
-// C3: chat view receives artifact path on step completion
 run('executeNextStep passes artifact to chat view', async () => {
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
-  
+
   let showMsg = '';
   let showArtifact: string | null | undefined;
 
@@ -144,8 +150,14 @@ run('executeNextStep passes artifact to chat view', async () => {
   const chatView = { show: (msg: string, artifact?: string | null) => { showMsg = msg; showArtifact = artifact; } };
   const agent = new orchestrator.AgentOrchestrator({} as any, chatView, mockSM, selector);
 
-  await agent.executeNextStep(plan);
+  // Inject a fake LLM client that returns an artifact path.
+  (agent as any)._mockLLMClient = {
+    generateStream() {
+      return (async function* () { yield JSON.stringify({ summary: 'done', artifact: 'step_output' }); })();
+    },
+  };
 
+  await agent.executeNextStep(plan);
   if (!showMsg.includes('Done')) throw new Error(`chat message unexpected: ${showMsg}`);
   if (showArtifact !== 'step_output') throw new Error(`expected artifact=step_output, got ${showArtifact}`);
 });

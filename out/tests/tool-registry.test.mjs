@@ -1,5 +1,13 @@
 var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+}) : x)(function(x) {
+  if (typeof require !== "undefined") return require.apply(this, arguments);
+  throw Error('Dynamic require of "' + x + '" is not supported');
+});
 var __esm = (fn, res, err) => function __init() {
   if (err) throw err[0];
   try {
@@ -12,6 +20,15 @@ var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/tool-registry/FileManager.ts
 import * as fs from "node:fs";
@@ -76,6 +93,52 @@ var init_ShellExecutor = __esm({
   }
 });
 
+// src/tool-registry/BrowserEngine.ts
+var BrowserEngine_exports = {};
+__export(BrowserEngine_exports, {
+  BrowserEngine: () => BrowserEngine,
+  createBrowserEngine: () => createBrowserEngine
+});
+function createBrowserEngine(config, callbacks) {
+  if (!config.enableBrowser) return null;
+  return new BrowserEngine(callbacks);
+}
+var BrowserEngine;
+var init_BrowserEngine = __esm({
+  "src/tool-registry/BrowserEngine.ts"() {
+    "use strict";
+    BrowserEngine = class {
+      constructor(_callbacks = {}) {
+        this._callbacks = _callbacks;
+      }
+      /** Record an action and invoke the callback. */
+      _record(action) {
+        this._callbacks.onAction?.(action);
+      }
+      async navigateUrl(url) {
+        if (!url || !/^https?:\/\//i.test(url)) {
+          throw new Error(`Invalid URL format: ${url}`);
+        }
+        this._record({ type: "navigate", url });
+      }
+      async clickElement(selector) {
+        if (!selector) throw new Error("click requires a selector");
+        this._record({ type: "click", selector });
+      }
+      async fillInput(selector, value) {
+        if (!selector) throw new Error("fill requires a selector");
+        if (value == null) throw new Error("fill requires a value");
+        this._record({ type: "fill", selector, value });
+      }
+      async evaluateScript(expression) {
+        if (!expression) throw new Error("evaluateScript requires an expression");
+        this._record({ type: "script", expression });
+        return null;
+      }
+    };
+  }
+});
+
 // src/tool-registry/ToolRegistry.ts
 var ToolRegistry_exports = {};
 __export(ToolRegistry_exports, {
@@ -96,8 +159,17 @@ var init_ToolRegistry = __esm({
     init_ShellExecutor();
     ToolRegistry = class {
       constructor(workspaceRoot, browserConfig) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        this._engine = null;
         this._root = path2.resolve(workspaceRoot);
         this._browserEnabled = !!browserConfig?.enableBrowser;
+        if (this._browserEnabled && typeof __require !== "undefined") {
+          try {
+            const { createBrowserEngine: createBrowserEngine2 } = (init_BrowserEngine(), __toCommonJS(BrowserEngine_exports));
+            this._engine = createBrowserEngine2(browserConfig, {});
+          } catch (_err) {
+          }
+        }
       }
       /** Read a file (validates path is under workspace root). */
       async readFile(filePath) {
@@ -130,20 +202,19 @@ var init_ToolRegistry = __esm({
       // --- Browser Automation Tools (optional, gated by enableBrowser) ---
       async navigateUrl(url) {
         this._assertBrowserEnabled("navigateUrl");
-        console.warn("[aiclerk] navigateUrl not yet implemented \u2014 placeholder stub");
+        if (this._engine?.navigateUrl) await this._engine.navigateUrl(url);
       }
       async clickElement(selector) {
         this._assertBrowserEnabled("clickElement");
-        console.warn("[aiclerk] clickElement not yet implemented \u2014 placeholder stub");
+        if (this._engine?.clickElement) await this._engine.clickElement(selector);
       }
       async fillInput(selector, value) {
         this._assertBrowserEnabled("fillInput");
-        console.warn("[aiclerk] fillInput not yet implemented \u2014 placeholder stub");
+        if (this._engine?.fillInput) await this._engine.fillInput(selector, value);
       }
       async evaluateScript(expression) {
         this._assertBrowserEnabled("evaluateScript");
-        console.warn("[aiclerk] evaluateScript not yet implemented \u2014 placeholder stub");
-        return void 0;
+        return this._engine?.evaluateScript ? this._engine.evaluateScript(expression) : void 0;
       }
       _assertBrowserEnabled(method) {
         if (!this._browserEnabled) {

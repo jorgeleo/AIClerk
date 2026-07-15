@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AgentOrchestrator = exports.FailingStateManager = exports.MockStateManager = exports.ModelSelector = void 0;
 const PlanModel_1 = require("../state-manager/PlanModel");
+const StateManager_1 = require("../state-manager/StateManager");
 const ModelSelector_1 = require("./ModelSelector");
 // Re-export for convenience in tests.
 exports.ModelSelector = ModelSelector_1.ModelSelector;
@@ -18,6 +19,7 @@ class MockStateManager {
     loadPlan() { return this.savedPlan ?? this.initialPlan; }
     savePlan(_dir, plan) { this.savedPlan = plan; }
     saveCheckpoint(_dir, data) { this.savedCheckpoint = data; }
+    getDir() { return ''; }
 }
 exports.MockStateManager = MockStateManager;
 /** A mock state manager that always throws in savePlan (failure path tests). */
@@ -30,23 +32,34 @@ exports.FailingStateManager = FailingStateManager;
 /** The core orchestration loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 class AgentOrchestrator {
-    constructor(context, chatView, stateManager, modelSelector, config) {
+    constructor(context, chatView, stateManager, modelSelector, config, smDir) {
         this._running = false;
+        // Test injectable mock client.
+        this._mockLLMClient = null;
         this.currentPlan = null;
         this._context = context;
         this._chatView = chatView;
-        this._stateManager = stateManager ?? null;
+        if (smDir) {
+            // Production path: create real StateManager.
+            this._stateManager = new StateManager_1.StateManager(smDir);
+        }
+        else {
+            this._stateManager = (stateManager ?? null);
+        }
         this._config = config;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const selector = modelSelector ?? new exports.ModelSelector({ autoSwitch: true });
         if (config?.modelSelection?.customCoder) {
             selector.customPlanner = config.modelSelection.customCoder;
         }
+        if (config?.modelSelection?.customInline) {
+            selector.customInline = config.modelSelection.customInline;
+        }
         this._modelSelector = selector;
     }
     async startPlan(taskDescription) {
         const plan = (0, PlanModel_1.createPlan)('plan-' + Date.now(), taskDescription);
-        // Call LLM to generate steps for this task.
+        // Step A — generate steps via LLM.
         await this.generateSteps(plan, taskDescription);
         plan.status = 'executing';
         this.currentPlan = plan;
@@ -56,6 +69,19 @@ class AgentOrchestrator {
             this._chatView.showPlanOverview(plan);
         }
         catch (_err) { /* panel disposed — ignore */ }
+        // Step C — loop: execute next pending step until done, stopped, or failed.
+        while (this._running && plan.status === 'executing') {
+            const result = await this.executeNextStep(plan);
+            if (result.status === 'failed') {
+                plan.status = 'failed';
+                break;
+            }
+            // Check stop signal between steps so user can cancel mid-plan.
+            if (!this._running)
+                break;
+        }
+        // Mark as completed if we ran to the end without being stopped.
+        plan.status = this._running ? 'completed' : plan.status;
     }
     stop() { this._running = false; }
     dispose() { this.stop(); }
@@ -80,8 +106,10 @@ class AgentOrchestrator {
     }
     /** Call the LLM once and parse response, with configurable timeout. */
     async callLLM(context, model) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model });
+        // Use mock client if injected (for tests).
+        const client = this._mockLLMClient ?? this._createLLMClient({
+            provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model,
+        });
         // AbortController timeout (I1): default 60s, configurable via config.timeoutMs.
         const controller = new AbortController();
         setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
@@ -113,10 +141,12 @@ class AgentOrchestrator {
     /** Ask the LLM to generate steps for a given task description. */
     async generateSteps(plan, taskDescription) {
         const prompt = this.buildPlanningPrompt(taskDescription);
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let client;
+        // Use mock client if injected (for tests).
+        let client = this._mockLLMClient ?? null;
         try {
-            client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model: 'planner-heavy' });
+            if (!client) {
+                client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model: 'planner-heavy' });
+            }
         }
         catch (_err) { /* LLM unavailable — fallback below */ }
         if (client) {
@@ -164,9 +194,11 @@ class AgentOrchestrator {
             'Generate new remaining steps as JSON array. Each step must have "type", "description", and "index" fields.\n' +
             'Respond with only a JSON array of steps.');
         // Call planner model with failure context.
-        let client;
+        let client = this._mockLLMClient ?? null;
         try {
-            client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? '', model: 'planner-heavy' });
+            if (!client) {
+                client = this._createLLMClient({ provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? '', model: 'planner-heavy' });
+            }
         }
         catch (_err) { }
         if (client) {
@@ -203,6 +235,31 @@ class AgentOrchestrator {
             'Types: plan, code-gen, test-run, review, refactor.\n' +
             'Respond with only a JSON array of steps.');
     }
+    /** Public API for UI to regenerate the current plan mid-execution (Task 12). */
+    async regenerateCurrentPlan() {
+        const plan = this.currentPlan;
+        if (!plan || plan.status !== 'executing')
+            return null;
+        // Call LLM with completed steps + failure context.
+        const regenerated = await this.regenerateSteps();
+        if (regenerated) {
+            try {
+                this._chatView.show('Plan regenerated successfully.');
+            }
+            catch { }
+            try {
+                this._chatView.showPlanOverview(regenerated);
+            }
+            catch { }
+        }
+        else {
+            try {
+                this._chatView.show('Regeneration failed — plan marked as failed.');
+            }
+            catch { }
+        }
+        return regenerated;
+    }
     /** Execute the next pending step of a plan (core loop, with error handling). */
     async executeNextStep(plan) {
         try {
@@ -214,11 +271,11 @@ class AgentOrchestrator {
             // Step 1 — Select model for this step.
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const selectedModel = this._modelSelector.selectFor(nextStep.type);
-            // Step 2 — Build context (plan summary + recent artifacts).
-            (0, ContextBuilder_1.buildContext)(plan, nextStep.index);
-            // Step 3 — Call LLM client (with retry on parse failure).
+            // Step 2 — Build context (plan summary + recent artifacts) and use it.
+            const ctx = (0, ContextBuilder_1.buildContext)(plan, nextStep.index);
+            // Step 3 — Call LLM client with built context (with retry on parse failure).
             let responseText = '';
-            let parsed = await this.tryWithRetry({ messages: [] }, selectedModel.model);
+            let parsed = await this.tryWithRetry(ctx, selectedModel.model);
             if (!parsed)
                 throw new Error('LLM returned unparseable response after retries');
             // Step 5 — Update step status, artifact reference, and plan progress.
@@ -232,12 +289,24 @@ class AgentOrchestrator {
             if (!plan.steps.some(s => s.status === 'pending')) {
                 plan.status = 'completed';
             }
+            // Step 5b — Write artifacts to disk (I3).
+            if (parsed && parsed.artifact && artifactPath && this._stateManager) {
+                try {
+                    await (0, StateManager_1.writeArtifact)(this._stateManager.getDir(), plan.id, nextStep.index, JSON.stringify(parsed));
+                }
+                catch (_err) { /* best-effort */ }
+            }
             // Step 6 — Persist state via injected StateManager (if present). I2: sync with retry.
             if (this._stateManager) {
                 this._stateManager.savePlan('out', plan);
                 try {
                     const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath, nextStep.description);
-                    this._stateManager.saveCheckpoint('out', cp); // best-effort.
+                    // Include a snapshot of the current step in checkpoint for recovery.
+                    cp.stateSnapshot = JSON.stringify({
+                        status: plan.status,
+                        currentStepIndex: plan.currentStepIndex,
+                    });
+                    this._stateManager.saveCheckpoint('out', cp);
                 }
                 catch (_err) { /* don't fail the whole step */ }
             }

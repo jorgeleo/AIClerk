@@ -38,11 +38,13 @@ exports.createSidebarView = createSidebarView;
 const vscode = __importStar(require("vscode"));
 const model_utils_js_1 = require("./model-utils.js");
 /** Extension sidebar showing model info and current step status. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 class SidebarView {
-    constructor(options) {
+    constructor(options, orchestrator) {
         this._view = null;
         this._models = [];
         this._options = options ?? {};
+        this._orchestrator = orchestrator;
     }
     async resolveWebviewView(webviewView) {
         this._view = webviewView;
@@ -52,17 +54,32 @@ class SidebarView {
         // Mark first model as active by default.
         this._models = names.map((name, i) => ({ name, isActive: i === 0 }));
         webviewView.webview.onDidReceiveMessage(async (msg) => {
-            if (msg.type !== 'select-model' || !msg.model)
-                return;
-            try {
-                const settings = vscode.workspace.getConfiguration('agent');
-                await settings.update('modelSelection.customCoder', msg.model, true);
-                // Re-fetch and re-render with new active model.
-                const freshNames = await (0, model_utils_js_1.fetchAvailableModels)(baseUrl);
-                this._models = freshNames.map((name) => ({ name, isActive: name === msg.model }));
-                webviewView.webview.html = this.renderSidebar(this._models);
+            if (msg.type === 'select-model' && msg.model) {
+                try {
+                    const settings = vscode.workspace.getConfiguration('agent');
+                    await settings.update('modelSelection.customCoder', msg.model, true);
+                    // Re-fetch and re-render with new active model.
+                    const freshNames = await (0, model_utils_js_1.fetchAvailableModels)(baseUrl);
+                    this._models = freshNames.map((name) => ({ name, isActive: name === msg.model }));
+                    webviewView.webview.html = this.renderSidebar(this._models);
+                }
+                catch (_err) { /* readonly workspace — show warning in status bar */ }
             }
-            catch (_err) { /* readonly workspace — show warning in status bar */ }
+            else if (msg.type === 'regenerate') {
+                // Task 12: Regenerate plan button handler.
+                try {
+                    const result = await this._orchestrator?.regenerateCurrentPlan();
+                    if (result) {
+                        webviewView.webview.html = this.renderSidebar(this._models);
+                    }
+                    else {
+                        vscode.window.showWarningMessage('Regeneration failed — no executing plan.');
+                    }
+                }
+                catch (_err) {
+                    vscode.window.showErrorMessage('Regeneration error.');
+                }
+            }
         });
         webviewView.webview.html = this.renderSidebar(this._models);
     }
@@ -88,6 +105,8 @@ class SidebarView {
 <ul>${models.map(m => this.renderModelRow(m)).join('<br/>')}</ul><br/>
 <span>Current Step Model: <strong>${activeName}</strong></span><br/><br/>
 <a href="#" id="change-model-btn">[Change model]</a>
+<br/>
+<a href="#" id="regenerate-plan-btn" style="color:#ff9f43;">[Regenerate plan]</a>
 
 <script>
   (function() {
@@ -101,6 +120,14 @@ class SidebarView {
       const vscode = acquireVsCodeApi && acquireVsCodeApi();
       if (vscode) { vscode.postMessage({ type: 'select-model', model: selected }); }
     });
+
+    var regenBtn = document.getElementById('regenerate-plan-btn');
+    if (!regenBtn) return;
+    regenBtn.addEventListener('click', function(e) {
+      e.preventDefault();
+      const vscode = acquireVsCodeApi && acquireVsCodeApi();
+      if (vscode) { vscode.postMessage({ type: 'regenerate' }); }
+    });
   })();
 </script>
 </body></html>`;
@@ -108,8 +135,8 @@ class SidebarView {
 }
 exports.SidebarView = SidebarView;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function createSidebarView(context, options) {
-    const sidebar = new SidebarView(options);
+function createSidebarView(context, options, orchestrator) {
+    const sidebar = new SidebarView(options, orchestrator);
     context.subscriptions.push(vscode.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar));
     return sidebar;
 }

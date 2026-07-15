@@ -38,15 +38,18 @@ exports.savePlan = savePlan;
 exports.saveCheckpoint = saveCheckpoint;
 exports.loadPlan = loadPlan;
 exports.loadCheckpoint = loadCheckpoint;
+exports.writeArtifact = writeArtifact;
 const path = __importStar(require("node:path"));
+const fs = __importStar(require("node:fs/promises"));
+const crypto = __importStar(require("node:crypto"));
 const FileManager_1 = require("./FileManager");
 const PlanModel_1 = require("./PlanModel");
 const Artifacts_1 = require("../config/Artifacts");
+const GitCheckpoint_1 = require("./GitCheckpoint");
 const PLAN_FILE = 'agent-plan.json';
 const CP_FILE = 'agent-checkpoint.json';
 /** Ensure directory and write file; retries once after 50ms delay on failure. */
 function saveWithRetry(dir, primary, content) {
-    // I3: ensure artifacts directory exists.
     try {
         (0, Artifacts_1.ensureArtifactsDir)(dir);
     }
@@ -56,7 +59,6 @@ function saveWithRetry(dir, primary, content) {
         return; // Success on first attempt.
     }
     catch (_err1) { /* fallback path below */ }
-    // One retry after short delay (I2 — fire-and-forget to keep sync API).
     setTimeout(() => {
         const backup = primary.replace('.json', '-backup.json');
         try {
@@ -93,24 +95,51 @@ function loadCheckpoint(dir) {
         return null;
     }
 }
-/** Write a checkpoint to disk (with retry logic — I2). */
+/** Write a checkpoint to disk (with retry logic — I2). Computes stateHash from snapshot. */
 function saveCheckpoint(dir, data) {
-    const content = JSON.stringify(data, null, 2);
+    const payload = { ...data };
+    if (payload.stateSnapshot) {
+        payload.stateHash = crypto.createHash('sha256').update(payload.stateSnapshot).digest('hex');
+    }
+    const content = JSON.stringify(payload, null, 2);
     const primary = path.join(dir, CP_FILE);
     saveWithRetry(dir, primary, content);
+}
+/** Write an artifact file for a step in a plan. */
+async function writeArtifact(workspaceDir, planId, stepIndex, content) {
+    const artifactsDir = path.join(workspaceDir, 'artifacts');
+    await fs.mkdir(artifactsDir, { recursive: true });
+    const fileName = `step_${planId}_${stepIndex}.txt`;
+    await (0, FileManager_1.writeFile)(path.join(artifactsDir, fileName), content);
 }
 /** Class wrapper matching the design doc API surface. */
 class StateManager {
     constructor(_dir) {
         this._dir = _dir;
     }
+    /** Return the workspace directory that backs this StateManager instance. */
+    getDir() { return this._dir; }
     get planPath() { return path.join(this._dir, PLAN_FILE); }
     get checkpointPath() { return path.join(this._dir, CP_FILE); }
     loadPlan() { return loadPlan(this._dir); }
-    savePlan(plan) { savePlan(this._dir, plan); }
+    savePlan(dir, plan) { savePlan(dir, plan); }
     loadCheckpoint() { return loadCheckpoint(this._dir); }
-    saveCheckpoint(data) { saveCheckpoint(this._dir, data); }
-    getDir() { return this._dir; }
+    saveCheckpoint(dir, data) { saveCheckpoint(dir, data); }
+    /** Recover from git history when local files are corrupted or missing. */
+    async recoverFromGit() {
+        if (!(0, GitCheckpoint_1.hasGitRepo)(this._dir))
+            return null;
+        const result = await (0, GitCheckpoint_1.restoreCheckpoint)(this._dir, PLAN_FILE, CP_FILE);
+        if (result) {
+            try {
+                return (0, PlanModel_1.createPlanFromJson)(result.planContent);
+            }
+            catch { /* corrupted — best-effort. */ }
+        }
+        return null;
+    }
+    /** Check whether this StateManager's directory is a git repo. */
+    hasGitRepo() { return (0, GitCheckpoint_1.hasGitRepo)(this._dir); }
 }
 exports.StateManager = StateManager;
 //# sourceMappingURL=StateManager.js.map

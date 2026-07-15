@@ -18,6 +18,8 @@ class Checkpoint {
             planId: this.planId,
             stepIndex: this.stepIndex,
             history: this.history,
+            stateSnapshot: this.stateSnapshot,
+            stateHash: this.stateHash,
         };
     }
     /** Deserialize from JSON string. */

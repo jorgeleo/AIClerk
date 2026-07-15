@@ -389,7 +389,7 @@ coding-agent-vscode-extension/
 - **Plan corruption** → restore from last known-good checkpoint via git history
 - **Model load/unload errors** → fall back to default model
 
-## 10. Future Evolution Points (for later iterations)
+## 10. Evolution Points
 
 - [ ] Multi-agent pattern (planner ↔ executor separate roles)
 - [ ] Plan regeneration mid-execution if something fails

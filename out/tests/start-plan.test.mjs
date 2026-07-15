@@ -17,6 +17,16 @@ var __export = (target, all) => {
 function createPlan(id, description) {
   return makePlan(id, "planning", description);
 }
+function createPlanFromJson(json) {
+  const data = JSON.parse(json);
+  return makePlan(
+    data.id,
+    data.status,
+    data.taskDescription,
+    data.currentStepIndex ?? -1,
+    data.steps
+  );
+}
 function makePlan(id, status, taskDescription, currentStepIndex = -1, steps = []) {
   return {
     id,
@@ -48,6 +58,227 @@ var init_PlanModel = __esm({
   }
 });
 
+// src/state-manager/FileManager.ts
+import * as fs from "node:fs";
+import * as path from "node:path";
+function ensureDir(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+  }
+}
+function writeFile(filePath, content) {
+  ensureDir(path.dirname(filePath));
+  fs.writeFileSync(filePath, content, "utf-8");
+}
+function readFile(filePath) {
+  return fs.readFileSync(filePath, "utf-8");
+}
+var init_FileManager = __esm({
+  "src/state-manager/FileManager.ts"() {
+    "use strict";
+  }
+});
+
+// src/config/Artifacts.ts
+import * as fs2 from "node:fs";
+function getArtifactDir(config) {
+  return config?.artifactStoragePath;
+}
+async function ensureArtifactsDir(dir, config) {
+  const target = dir || getArtifactDir(config) || "./artifacts";
+  try {
+    fs2.mkdirSync(target, { recursive: true });
+    return true;
+  } catch (_err) {
+    console.warn(`[AIClerk] Failed to create artifacts directory: ${target}`);
+    return false;
+  }
+}
+var init_Artifacts = __esm({
+  "src/config/Artifacts.ts"() {
+    "use strict";
+  }
+});
+
+// src/state-manager/GitCheckpoint.ts
+import * as fs3 from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+function hasGitRepo(dir) {
+  try {
+    return fs3.statSync(dir + "/.git").isDirectory();
+  } catch (_e) {
+    return false;
+  }
+}
+async function listCommits(repoPath, fileRelPath) {
+  try {
+    const { stdout } = await exec("git", [
+      "log",
+      "--follow",
+      "--pretty=format:%H",
+      "--",
+      fileRelPath
+    ], { cwd: repoPath, timeout: 5e3 });
+    return stdout.split("\n").filter(Boolean);
+  } catch (_e) {
+    return [];
+  }
+}
+async function getBlobContent(repoPath, commitHash, fileRelPath) {
+  try {
+    const { stdout } = await exec("git", ["show", `${commitHash}:${fileRelPath}`], {
+      cwd: repoPath,
+      timeout: 5e3
+    });
+    return stdout;
+  } catch (_e) {
+    return null;
+  }
+}
+async function restoreCheckpoint(dir, planFile = PLAN_FILE, checkpointFile = CHECKPOINT_FILE) {
+  const commits = await listCommits(dir, planFile);
+  for (const commit of commits) {
+    try {
+      const planContent = await getBlobContent(dir, commit, planFile);
+      if (!planContent) continue;
+      JSON.parse(planContent);
+      let checkpointContent;
+      try {
+        checkpointContent = await getBlobContent(dir, commit, checkpointFile) ?? void 0;
+      } catch {
+      }
+      return { success: true, planContent, checkpointContent };
+    } catch (_e) {
+    }
+  }
+  return null;
+}
+var exec, PLAN_FILE, CHECKPOINT_FILE;
+var init_GitCheckpoint = __esm({
+  "src/state-manager/GitCheckpoint.ts"() {
+    "use strict";
+    exec = promisify(execFile);
+    PLAN_FILE = "agent-plan.json";
+    CHECKPOINT_FILE = "agent-checkpoint.json";
+  }
+});
+
+// src/state-manager/StateManager.ts
+import * as path2 from "node:path";
+import * as fs4 from "node:fs/promises";
+import * as crypto from "node:crypto";
+function saveWithRetry(dir, primary, content) {
+  try {
+    ensureArtifactsDir(dir);
+  } catch (_err) {
+  }
+  try {
+    writeFile(primary, content);
+    return;
+  } catch (_err1) {
+  }
+  setTimeout(() => {
+    const backup = primary.replace(".json", "-backup.json");
+    try {
+      writeFile(backup, content);
+    } catch (_err2) {
+      console.warn("[AIClerk] both savePlan paths failed");
+    }
+  }, 50);
+}
+function loadPlan(dir) {
+  const filePath = path2.join(dir, PLAN_FILE2);
+  try {
+    return createPlanFromJson(readFile(filePath));
+  } catch (_err) {
+    return null;
+  }
+}
+function savePlan(dir, plan) {
+  const content = JSON.stringify(plan, null, 2);
+  const primary = path2.join(dir, PLAN_FILE2);
+  saveWithRetry(dir, primary, content);
+}
+function loadCheckpoint(dir) {
+  const filePath = path2.join(dir, CP_FILE);
+  try {
+    return JSON.parse(readFile(filePath));
+  } catch (_err) {
+    return null;
+  }
+}
+function saveCheckpoint(dir, data) {
+  const payload = { ...data };
+  if (payload.stateSnapshot) {
+    payload.stateHash = crypto.createHash("sha256").update(payload.stateSnapshot).digest("hex");
+  }
+  const content = JSON.stringify(payload, null, 2);
+  const primary = path2.join(dir, CP_FILE);
+  saveWithRetry(dir, primary, content);
+}
+async function writeArtifact(workspaceDir, planId, stepIndex, content) {
+  const artifactsDir = path2.join(workspaceDir, "artifacts");
+  await fs4.mkdir(artifactsDir, { recursive: true });
+  const fileName = `step_${planId}_${stepIndex}.txt`;
+  await writeFile(path2.join(artifactsDir, fileName), content);
+}
+var PLAN_FILE2, CP_FILE, StateManager;
+var init_StateManager = __esm({
+  "src/state-manager/StateManager.ts"() {
+    "use strict";
+    init_FileManager();
+    init_PlanModel();
+    init_Artifacts();
+    init_GitCheckpoint();
+    PLAN_FILE2 = "agent-plan.json";
+    CP_FILE = "agent-checkpoint.json";
+    StateManager = class {
+      constructor(_dir) {
+        this._dir = _dir;
+      }
+      /** Return the workspace directory that backs this StateManager instance. */
+      getDir() {
+        return this._dir;
+      }
+      get planPath() {
+        return path2.join(this._dir, PLAN_FILE2);
+      }
+      get checkpointPath() {
+        return path2.join(this._dir, CP_FILE);
+      }
+      loadPlan() {
+        return loadPlan(this._dir);
+      }
+      savePlan(dir, plan) {
+        savePlan(dir, plan);
+      }
+      loadCheckpoint() {
+        return loadCheckpoint(this._dir);
+      }
+      saveCheckpoint(dir, data) {
+        saveCheckpoint(dir, data);
+      }
+      /** Recover from git history when local files are corrupted or missing. */
+      async recoverFromGit() {
+        if (!hasGitRepo(this._dir)) return null;
+        const result = await restoreCheckpoint(this._dir, PLAN_FILE2, CP_FILE);
+        if (result) {
+          try {
+            return createPlanFromJson(result.planContent);
+          } catch {
+          }
+        }
+        return null;
+      }
+      /** Check whether this StateManager's directory is a git repo. */
+      hasGitRepo() {
+        return hasGitRepo(this._dir);
+      }
+    };
+  }
+});
+
 // src/orchestrator/ModelSelector.ts
 var ModelSelector;
 var init_ModelSelector = __esm({
@@ -61,22 +292,27 @@ var init_ModelSelector = __esm({
         if (!this._opts.autoSwitch) return this.selectOverride();
         switch (stepType) {
           case "plan":
-            return { model: "planner-heavy" };
+            return this._opts.customPlanner ? { model: this._opts.customPlanner } : { model: "planner-heavy" };
           case "code-gen":
           case "refactor":
-            return { model: "coder-light" };
+            return this._opts.customCoder ? { model: this._opts.customCoder } : { model: "coder-light" };
           case "test-run":
           case "review":
             return { model: "light" };
           default:
-            return { model: "inline-fast" };
+            return this._opts.customInline ? { model: this._opts.customInline } : { model: "inline-fast" };
         }
       }
       selectOverride() {
         switch (true) {
-          case !!this._opts.customPlanner:
-            return { model: this._opts.customPlanner };
+          case !!this._opts.customInline:
+            return { model: this._opts.customInline };
+          case !!this._opts.customCoder:
+            return { model: this._opts.customCoder };
           default:
+            if (!this._opts.autoSwitch && !!this._opts.customPlanner) {
+              return { model: this._opts.customPlanner };
+            }
             return { model: "default" };
         }
       }
@@ -102,18 +338,34 @@ var init_ResponseParser = __esm({
 });
 
 // src/context-builder/ContextBuilder.ts
+function buildSummarizedHistory(plan, limit) {
+  const completed = plan.steps.filter((s) => s.status === "done");
+  if (completed.length <= limit) return completed.map(stepToSummaryLine);
+  const recent = completed.slice(-limit);
+  const prunedCount = completed.length - limit;
+  const lines = [];
+  if (prunedCount > 0) {
+    const firstIdx = completed[0].index;
+    const lastPruned = completed[completed.length - limit - 1].index;
+    lines.push(
+      `[Context] Steps ${firstIdx}\u2013${lastPruned}: pruned (${prunedCount} steps summarized in artifacts)`
+    );
+  }
+  for (const s of recent) {
+    lines.push(stepToSummaryLine(s));
+  }
+  return lines;
+  function stepToSummaryLine(s) {
+    if (s.status === "done") return s.resultSummary ? `[Step ${s.index}] Done \u2014 ${s.resultSummary}` : `[Step ${s.index}] Done`;
+    if (s.status === "failed") return `[Step ${s.index}] Failed`;
+    return `[Step ${s.index}] In progress`;
+  }
+}
 function buildContext(plan, stepIndex, _options) {
   const messages = [];
   messages.push(`Task: ${plan.taskDescription}`);
-  for (let i = 0; i < stepIndex; i++) {
-    const s = plan.steps[i];
-    if (!s) continue;
-    if (s.status === "done" && s.resultSummary) {
-      messages.push(`[Step ${s.index}] Done \u2014 ${s.resultSummary}`);
-    } else if (s.status === "failed") {
-      messages.push(`[Step ${s.index}] Failed \u2014 ${s.resultSummary || "(no details)"}`);
-    }
-  }
+  const limit = _options?.maxDetailedSummarySteps ?? DEFAULT_MAX_DETAILED_SUMMARY_STEPS;
+  messages.push(...buildSummarizedHistory(plan, limit));
   const maxArtifacts = _options?.maxArtifactsInContext ?? MAX_ARTIFACTS_IN_CONTEXT;
   const recentSteps = plan.steps.slice(
     Math.max(0, stepIndex - maxArtifacts),
@@ -129,11 +381,12 @@ function buildContext(plan, stepIndex, _options) {
   }
   return messages;
 }
-var MAX_ARTIFACTS_IN_CONTEXT;
+var MAX_ARTIFACTS_IN_CONTEXT, DEFAULT_MAX_DETAILED_SUMMARY_STEPS;
 var init_ContextBuilder = __esm({
   "src/context-builder/ContextBuilder.ts"() {
     "use strict";
     MAX_ARTIFACTS_IN_CONTEXT = 5;
+    DEFAULT_MAX_DETAILED_SUMMARY_STEPS = 10;
   }
 });
 
@@ -152,8 +405,62 @@ var init_OllamaClient = __esm({
       getConfig() {
         return this._config;
       }
-      async *generateStream() {
-        yield JSON.stringify({ artifact: "step_output" });
+      /** Build the URL for an Ollama streaming request. */
+      buildUrl() {
+        const base = this._config.baseUrl.replace(/\/+$/, "");
+        return `${base}/api/generate?stream=true`;
+      }
+      async *generateStream(context) {
+        const url = this.buildUrl();
+        let prompt = "";
+        if (context && Array.isArray(context.messages)) {
+          for (const msg of context.messages) {
+            if (msg.role === "system") {
+              prompt += `${msg.content}
+
+`;
+            } else if (msg.role === "user") {
+              prompt += msg.content;
+            }
+          }
+        }
+        const body = JSON.stringify({
+          model: this._config.model,
+          prompt,
+          stream: true
+        });
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body
+        });
+        if (!response.ok) {
+          throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const text = decoder.decode(value);
+            for (const line of text.split("\n")) {
+              const trimmed = line.trim();
+              if (!trimmed) continue;
+              try {
+                const parsed = JSON.parse(trimmed);
+                if (parsed.response !== void 0 && !parsed.done) {
+                  yield parsed.response;
+                } else if (parsed.done) {
+                  if (parsed.response) yield parsed.response;
+                }
+              } catch (_err) {
+              }
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
       }
     };
   }
@@ -174,8 +481,56 @@ var init_LMStudioClient = __esm({
       getConfig() {
         return this._config;
       }
-      async *generateStream() {
-        yield JSON.stringify({ artifact: "step_output" });
+      buildUrl() {
+        const base = this._config.baseUrl.replace(/\/+$/, "");
+        return `${base}/v1/chat/completions?stream=true`;
+      }
+      async *generateStream(context) {
+        const url = this.buildUrl();
+        let messages = [];
+        if (context && Array.isArray(context.messages)) {
+          messages = context.messages.map((m) => ({ role: m.role, content: m.content }));
+        } else if (context && typeof context === "string") {
+          messages = [{ role: "user", content: context }];
+        }
+        const body = JSON.stringify({
+          model: this._config.model,
+          messages,
+          stream: true
+        });
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body
+        });
+        if (!response.ok) {
+          throw new Error(`LM Studio request failed (${response.status}): ${await response.text()}`);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const text = decoder.decode(value);
+            for (const line of text.split("\n")) {
+              const trimmed = line.trim();
+              if (!trimmed || !trimmed.startsWith("data: ")) continue;
+              const dataStr = trimmed.slice(6);
+              if (dataStr === "[DONE]") break;
+              try {
+                const parsed = JSON.parse(dataStr);
+                const delta = parsed?.choices?.[0]?.delta;
+                if (delta && typeof delta.content === "string" && delta.content) {
+                  yield delta.content;
+                }
+              } catch (_err) {
+              }
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
       }
     };
   }
@@ -213,6 +568,7 @@ var init_AgentOrchestrator = __esm({
   "src/orchestrator/AgentOrchestrator.ts"() {
     "use strict";
     init_PlanModel();
+    init_StateManager();
     init_ModelSelector();
     init_ResponseParser();
     init_ContextBuilder();
@@ -232,6 +588,9 @@ var init_AgentOrchestrator = __esm({
       saveCheckpoint(_dir, data) {
         this.savedCheckpoint = data;
       }
+      getDir() {
+        return "";
+      }
     };
     FailingStateManager = class extends MockStateManager {
       constructor() {
@@ -242,16 +601,25 @@ var init_AgentOrchestrator = __esm({
       }
     };
     AgentOrchestrator = class {
-      constructor(context, chatView, stateManager, modelSelector, config) {
+      constructor(context, chatView, stateManager, modelSelector, config, smDir) {
         this._running = false;
+        // Test injectable mock client.
+        this._mockLLMClient = null;
         this.currentPlan = null;
         this._context = context;
         this._chatView = chatView;
-        this._stateManager = stateManager ?? null;
+        if (smDir) {
+          this._stateManager = new StateManager(smDir);
+        } else {
+          this._stateManager = stateManager ?? null;
+        }
         this._config = config;
         const selector = modelSelector ?? new ModelSelector2({ autoSwitch: true });
         if (config?.modelSelection?.customCoder) {
           selector.customPlanner = config.modelSelection.customCoder;
+        }
+        if (config?.modelSelection?.customInline) {
+          selector.customInline = config.modelSelection.customInline;
         }
         this._modelSelector = selector;
       }
@@ -265,6 +633,15 @@ var init_AgentOrchestrator = __esm({
           this._chatView.showPlanOverview(plan);
         } catch (_err) {
         }
+        while (this._running && plan.status === "executing") {
+          const result = await this.executeNextStep(plan);
+          if (result.status === "failed") {
+            plan.status = "failed";
+            break;
+          }
+          if (!this._running) break;
+        }
+        plan.status = this._running ? "completed" : plan.status;
       }
       stop() {
         this._running = false;
@@ -293,7 +670,11 @@ var init_AgentOrchestrator = __esm({
       }
       /** Call the LLM once and parse response, with configurable timeout. */
       async callLLM(context, model) {
-        const client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model });
+        const client = this._mockLLMClient ?? this._createLLMClient({
+          provider: "ollama",
+          baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434",
+          model
+        });
         const controller = new AbortController();
         setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4).unref();
         let responseText = "";
@@ -320,9 +701,11 @@ var init_AgentOrchestrator = __esm({
       /** Ask the LLM to generate steps for a given task description. */
       async generateSteps(plan, taskDescription) {
         const prompt = this.buildPlanningPrompt(taskDescription);
-        let client;
+        let client = this._mockLLMClient ?? null;
         try {
-          client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model: "planner-heavy" });
+          if (!client) {
+            client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434", model: "planner-heavy" });
+          }
         } catch (_err) {
         }
         if (client) {
@@ -366,9 +749,11 @@ ${completedSteps.join("\n")}
 
 Generate new remaining steps as JSON array. Each step must have "type", "description", and "index" fields.
 Respond with only a JSON array of steps.`;
-        let client;
+        let client = this._mockLLMClient ?? null;
         try {
-          client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "", model: "planner-heavy" });
+          if (!client) {
+            client = this._createLLMClient({ provider: "ollama", baseUrl: this._config?.modelProvider?.baseUrl ?? "", model: "planner-heavy" });
+          }
         } catch (_err) {
         }
         if (client) {
@@ -404,6 +789,28 @@ Generate 3-5 concrete steps as JSON. Each step must have "type", "description", 
 Types: plan, code-gen, test-run, review, refactor.
 Respond with only a JSON array of steps.`;
       }
+      /** Public API for UI to regenerate the current plan mid-execution (Task 12). */
+      async regenerateCurrentPlan() {
+        const plan = this.currentPlan;
+        if (!plan || plan.status !== "executing") return null;
+        const regenerated = await this.regenerateSteps();
+        if (regenerated) {
+          try {
+            this._chatView.show("Plan regenerated successfully.");
+          } catch {
+          }
+          try {
+            this._chatView.showPlanOverview(regenerated);
+          } catch {
+          }
+        } else {
+          try {
+            this._chatView.show("Regeneration failed \u2014 plan marked as failed.");
+          } catch {
+          }
+        }
+        return regenerated;
+      }
       /** Execute the next pending step of a plan (core loop, with error handling). */
       async executeNextStep(plan) {
         try {
@@ -411,9 +818,9 @@ Respond with only a JSON array of steps.`;
           if (!nextStep) throw new Error("No pending steps to execute");
           if (this._running === false) this._running = true;
           const selectedModel = this._modelSelector.selectFor(nextStep.type);
-          buildContext(plan, nextStep.index);
+          const ctx = buildContext(plan, nextStep.index);
           let responseText = "";
-          let parsed = await this.tryWithRetry({ messages: [] }, selectedModel.model);
+          let parsed = await this.tryWithRetry(ctx, selectedModel.model);
           if (!parsed) throw new Error("LLM returned unparseable response after retries");
           const resultSummary = parsed.summary ?? "completed";
           const artifactPath = parsed.artifact ?? null;
@@ -424,10 +831,20 @@ Respond with only a JSON array of steps.`;
           if (!plan.steps.some((s) => s.status === "pending")) {
             plan.status = "completed";
           }
+          if (parsed && parsed.artifact && artifactPath && this._stateManager) {
+            try {
+              await writeArtifact(this._stateManager.getDir(), plan.id, nextStep.index, JSON.stringify(parsed));
+            } catch (_err) {
+            }
+          }
           if (this._stateManager) {
             this._stateManager.savePlan("out", plan);
             try {
               const cp = this.buildCheckpoint(plan, nextStep.index, artifactPath, nextStep.description);
+              cp.stateSnapshot = JSON.stringify({
+                status: plan.status,
+                currentStepIndex: plan.currentStepIndex
+              });
               this._stateManager.saveCheckpoint("out", cp);
             } catch (_err) {
             }

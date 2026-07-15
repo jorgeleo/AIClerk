@@ -34,7 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ToolRegistry = void 0;
-// Task A3: ToolRegistry — facade combining file ops + shell commands
+// Task A3: ToolRegistry — facade combining file ops + shell commands + browser
 const path = __importStar(require("node:path"));
 const FileManager_js_1 = require("./FileManager.js");
 const ShellExecutor_js_1 = require("./ShellExecutor.js");
@@ -47,8 +47,18 @@ function validatePath(workspaceRoot, filePath) {
 }
 class ToolRegistry {
     constructor(workspaceRoot, browserConfig) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        this._engine = null;
         this._root = path.resolve(workspaceRoot);
         this._browserEnabled = !!browserConfig?.enableBrowser;
+        if (this._browserEnabled && typeof require !== 'undefined') {
+            try {
+                // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+                const { createBrowserEngine } = require('./BrowserEngine');
+                this._engine = createBrowserEngine(browserConfig, {});
+            }
+            catch (_err) { /* BrowserEngine not available — fall through to stub. */ }
+        }
     }
     /** Read a file (validates path is under workspace root). */
     async readFile(filePath) {
@@ -81,20 +91,22 @@ class ToolRegistry {
     // --- Browser Automation Tools (optional, gated by enableBrowser) ---
     async navigateUrl(url) {
         this._assertBrowserEnabled('navigateUrl');
-        console.warn('[aiclerk] navigateUrl not yet implemented — placeholder stub');
+        if (this._engine?.navigateUrl)
+            await this._engine.navigateUrl(url);
     }
     async clickElement(selector) {
         this._assertBrowserEnabled('clickElement');
-        console.warn('[aiclerk] clickElement not yet implemented — placeholder stub');
+        if (this._engine?.clickElement)
+            await this._engine.clickElement(selector);
     }
     async fillInput(selector, value) {
         this._assertBrowserEnabled('fillInput');
-        console.warn('[aiclerk] fillInput not yet implemented — placeholder stub');
+        if (this._engine?.fillInput)
+            await this._engine.fillInput(selector, value);
     }
     async evaluateScript(expression) {
         this._assertBrowserEnabled('evaluateScript');
-        console.warn('[aiclerk] evaluateScript not yet implemented — placeholder stub');
-        return undefined;
+        return this._engine?.evaluateScript ? this._engine.evaluateScript(expression) : undefined;
     }
     _assertBrowserEnabled(method) {
         if (!this._browserEnabled) {

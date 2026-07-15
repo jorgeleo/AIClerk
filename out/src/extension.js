@@ -43,9 +43,19 @@ const SettingsReader_1 = require("./settings/SettingsReader");
 let orchestrator;
 const outputChannel = vscode.window.createOutputChannel('AIClerk', { log: true });
 let config = (0, SettingsReader_1.readAgentConfig)();
+function createOrchestrator(context) {
+    try {
+        const smDir = vscode.workspace.rootPath ?? '.';
+        return new AgentOrchestrator_1.AgentOrchestrator(context, new ChatWebView_1.ChatWebView(), undefined, // MockStateManager — not used in production.
+        undefined, config, smDir);
+    }
+    catch (_err) {
+        console.error('[AIClerk] Failed to create orchestrator:', _err);
+        return undefined;
+    }
+}
 function activate(context) {
     console.log('AIClerk extension activated');
-    const chatView = new ChatWebView_1.ChatWebView();
     // Register inline completion provider (G1).
     const inlineProvider = new InlineCompletionProvider_1.InlineCompletionProvider(config.modelProvider.baseUrl);
     context.subscriptions.push(vscode.languages.registerInlineCompletionItemProvider('*', inlineProvider));
@@ -54,10 +64,7 @@ function activate(context) {
             orchestrator.stop();
             orchestrator.dispose();
         }
-        try {
-            orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView, undefined, undefined, config);
-        }
-        catch (_err) { /* handled */ }
+        orchestrator = createOrchestrator(context);
     }), vscode.commands.registerCommand('aiclerk.startPlan', async () => {
         const taskDescription = await vscode.window.showInputBox({
             prompt: 'Describe the task for AIClerk (e.g. "Build a data pipeline with DVC")'
@@ -65,8 +72,9 @@ function activate(context) {
         if (!taskDescription)
             return;
         try {
+            orchestrator = createOrchestrator(context);
             if (!orchestrator)
-                orchestrator = new AgentOrchestrator_1.AgentOrchestrator(context, chatView, undefined, undefined, config);
+                throw new Error('Failed to initialize AIClerk');
             await orchestrator.startPlan(taskDescription);
         }
         catch (err) {
@@ -77,6 +85,8 @@ function activate(context) {
     }), vscode.commands.registerCommand('aiclerk.stopPlan', () => {
         if (orchestrator)
             orchestrator.stop();
+    }), vscode.commands.registerCommand('aiclerk.showSidebar', () => {
+        vscode.window.showInformationMessage('AIClerk sidebar is registered. Open it from the sidebar menu (three dots) → Show Sidebar.');
     }));
 }
 function deactivate() {

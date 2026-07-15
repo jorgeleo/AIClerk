@@ -1,23 +1,43 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.buildSummarizedHistory = buildSummarizedHistory;
 exports.buildContext = buildContext;
 const MAX_ARTIFACTS_IN_CONTEXT = 5;
+const DEFAULT_MAX_DETAILED_SUMMARY_STEPS = 10;
+/** Prune old completed steps into a compact summary line. */
+function buildSummarizedHistory(plan, limit) {
+    const completed = plan.steps.filter((s) => s.status === 'done');
+    if (completed.length <= limit)
+        return completed.map(stepToSummaryLine);
+    // Only keep the last `limit` steps verbatim; summarize earlier ones.
+    const recent = completed.slice(-limit);
+    const prunedCount = completed.length - limit;
+    const lines = [];
+    if (prunedCount > 0) {
+        const firstIdx = completed[0].index;
+        const lastPruned = completed[completed.length - limit - 1].index;
+        lines.push(`[Context] Steps ${firstIdx}–${lastPruned}: pruned (${prunedCount} steps summarized in artifacts)`);
+    }
+    for (const s of recent) {
+        lines.push(stepToSummaryLine(s));
+    }
+    return lines;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, no-inner-declarations
+    function stepToSummaryLine(s) {
+        if (s.status === 'done')
+            return s.resultSummary ? `[Step ${s.index}] Done — ${s.resultSummary}` : `[Step ${s.index}] Done`;
+        if (s.status === 'failed')
+            return `[Step ${s.index}] Failed`;
+        return `[Step ${s.index}] In progress`;
+    }
+}
 function buildContext(plan, stepIndex, _options) {
     const messages = [];
     // Include the task description as the first message (always).
     messages.push(`Task: ${plan.taskDescription}`);
-    // Summarize steps already completed.
-    for (let i = 0; i < stepIndex; i++) {
-        const s = plan.steps[i];
-        if (!s)
-            continue;
-        if (s.status === 'done' && s.resultSummary) {
-            messages.push(`[Step ${s.index}] Done — ${s.resultSummary}`);
-        }
-        else if (s.status === 'failed') {
-            messages.push(`[Step ${s.index}] Failed — ${s.resultSummary || '(no details)'}`);
-        }
-    }
+    // Summarize completed steps (with pruning when plan is long — I4).
+    const limit = _options?.maxDetailedSummarySteps ?? DEFAULT_MAX_DETAILED_SUMMARY_STEPS;
+    messages.push(...buildSummarizedHistory(plan, limit));
     // Include recent artifacts (pruned if history is long).
     const maxArtifacts = _options?.maxArtifactsInContext ?? MAX_ARTIFACTS_IN_CONTEXT;
     const recentSteps = plan.steps.slice(Math.max(0, stepIndex - maxArtifacts), stepIndex);

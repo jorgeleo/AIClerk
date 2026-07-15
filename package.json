@@ -14,7 +14,7 @@
   "categories": [
     "Other"
   ],
-  "main": "./out/extension.js",
+  "main": "./out/src/extension.js",
   "activationEvents": [],
   "contributes": {
     "commands": [
@@ -29,6 +29,10 @@
       {
         "command": "aiclerk.openChatView",
         "title": "AIClerk: Open Chat Panel"
+      },
+      {
+        "command": "aiclerk.showSidebar",
+        "title": "AIClerk: Show Sidebar (Models + Regenerate)"
       }
     ],
     "configuration": {
@@ -96,6 +100,17 @@
           "type": "string",
           "default": "./artifacts",
           "description": "Folder (relative to workspace) where plan artifacts are stored."
+        },
+        "agent.checkpointInterval": {
+          "type": "string",
+          "default": "auto",
+          "enum": ["auto", "step", "never"],
+          "description": "When to save checkpoints: 'auto' (best-effort), 'step' (after every step), or 'never'."
+        },
+        "agent.enableBrowser": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable browser automation tools (navigateUrl, clickElement, fillInput, evaluateScript)."
         }
       }
     }

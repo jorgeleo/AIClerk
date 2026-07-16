@@ -130,5 +130,9 @@
     "@types/vscode": "^1.96.0",
     "esbuild": "^0.28.1",
     "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "tree-sitter-wasm": "^1.0.7",
+    "web-tree-sitter": "^0.26.11"
   }
 }

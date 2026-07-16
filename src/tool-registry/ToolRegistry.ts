@@ -13,6 +13,12 @@ import {
   type HashSection,
   type EditOperation,
 } from '../hashline/HashlineEngine.js';
+import {
+  AstEditEngine,
+  type AstEditOptions,
+  type AstEditResult,
+} from '../ast-edit/AstEditEngine.js';
+import type { RewriteOperation } from '../ast-edit/PatternMatcher.js';
 
 /** Validate that a file path stays under the workspace root. */
 function validatePath(workspaceRoot: string, filePath: string): void {
@@ -41,6 +47,11 @@ export interface ToolRegistryConfig {
 }
 
 export type BrowserConfig = ToolRegistryConfig;
+
+export interface AstEditToolInput extends AstEditOptions {
+  ops: RewriteOperation[];
+  paths: string[];
+}
 
 import type { BrowserEngine as EngineType, BrowserAction, BrowserEngineCallbacks } from './BrowserEngine';
 
@@ -169,6 +180,13 @@ export class ToolRegistry {
     return getGitStatus();
   }
 
+  /** Preview structural edits by default; files change only with apply=true. */
+  async astEdit(input: AstEditToolInput): Promise<string> {
+    const engine = new AstEditEngine(this._root);
+    const result = await engine.astEdit(input.ops, input.paths, input);
+    return formatAstEditResult(result);
+  }
+
   // --- Browser Automation Tools (optional, gated by enableBrowser) ---
 
   async navigateUrl(url: string): Promise<void> {
@@ -198,4 +216,26 @@ export class ToolRegistry {
       );
     }
   }
+}
+
+function formatAstEditResult(result: AstEditResult): string {
+  const action = result.applied ? 'Applied' : 'Preview';
+  const summary = `${action}: ${plural(result.totalReplacements, 'replacement')}`
+    + ` in ${plural(result.filesTouched, 'file')}.`;
+  const changes = result.changes.map(formatAstEditChange);
+  const errors = result.parseErrors.map((error) => `Parse issue: ${error.path} — ${error.message}`);
+  return [summary, ...changes, ...errors].join('\n');
+}
+
+function formatAstEditChange(change: AstEditResult['changes'][number]): string {
+  return `${change.path}:${change.line}:${change.column}`
+    + `\n- ${oneLine(change.before)}\n+ ${oneLine(change.after)}`;
+}
+
+function oneLine(text: string): string {
+  return text.split(/\r?\n/, 1)[0].slice(0, 120);
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }

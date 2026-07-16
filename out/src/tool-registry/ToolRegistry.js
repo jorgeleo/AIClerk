@@ -39,6 +39,7 @@ const path = __importStar(require("node:path"));
 const FileManager_js_1 = require("./FileManager.js");
 const ShellExecutor_js_1 = require("./ShellExecutor.js");
 const HashlineEngine_js_1 = require("../hashline/HashlineEngine.js");
+const AstEditEngine_js_1 = require("../ast-edit/AstEditEngine.js");
 /** Validate that a file path stays under the workspace root. */
 function validatePath(workspaceRoot, filePath) {
     const resolved = path.resolve(workspaceRoot, filePath);
@@ -162,6 +163,12 @@ class ToolRegistry {
     getGitStatus() {
         return (0, ShellExecutor_js_1.getGitStatus)();
     }
+    /** Preview structural edits by default; files change only with apply=true. */
+    async astEdit(input) {
+        const engine = new AstEditEngine_js_1.AstEditEngine(this._root);
+        const result = await engine.astEdit(input.ops, input.paths, input);
+        return formatAstEditResult(result);
+    }
     // --- Browser Automation Tools (optional, gated by enableBrowser) ---
     async navigateUrl(url) {
         this._assertBrowserEnabled('navigateUrl');
@@ -189,4 +196,22 @@ class ToolRegistry {
     }
 }
 exports.ToolRegistry = ToolRegistry;
+function formatAstEditResult(result) {
+    const action = result.applied ? 'Applied' : 'Preview';
+    const summary = `${action}: ${plural(result.totalReplacements, 'replacement')}`
+        + ` in ${plural(result.filesTouched, 'file')}.`;
+    const changes = result.changes.map(formatAstEditChange);
+    const errors = result.parseErrors.map((error) => `Parse issue: ${error.path} — ${error.message}`);
+    return [summary, ...changes, ...errors].join('\n');
+}
+function formatAstEditChange(change) {
+    return `${change.path}:${change.line}:${change.column}`
+        + `\n- ${oneLine(change.before)}\n+ ${oneLine(change.after)}`;
+}
+function oneLine(text) {
+    return text.split(/\r?\n/, 1)[0].slice(0, 120);
+}
+function plural(count, noun) {
+    return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
 //# sourceMappingURL=ToolRegistry.js.map

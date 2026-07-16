@@ -395,6 +395,23 @@ var init_ContextBuilder = __esm({
   }
 });
 
+// src/llm-client/LLMClient.ts
+function contextMessages(context) {
+  if (typeof context === "string") return [{ role: "user", content: context }];
+  const values = Array.isArray(context) ? context : context?.messages;
+  if (!Array.isArray(values)) return [];
+  return values.flatMap((value) => {
+    if (typeof value === "string") return [{ role: "user", content: value }];
+    if (typeof value?.role !== "string" || typeof value?.content !== "string") return [];
+    return [{ role: value.role, content: value.content }];
+  });
+}
+var init_LLMClient = __esm({
+  "src/llm-client/LLMClient.ts"() {
+    "use strict";
+  }
+});
+
 // src/llm-client/OllamaClient.ts
 function createOllamaClient(config) {
   return new OllamaClient(config);
@@ -403,6 +420,7 @@ var OllamaClient;
 var init_OllamaClient = __esm({
   "src/llm-client/OllamaClient.ts"() {
     "use strict";
+    init_LLMClient();
     OllamaClient = class {
       constructor(config) {
         this._config = config;
@@ -415,20 +433,11 @@ var init_OllamaClient = __esm({
         const base = this._config.baseUrl.replace(/\/+$/, "");
         return `${base}/api/generate?stream=true`;
       }
-      async *generateStream(context) {
+      async *generateStream(context, signal) {
         const url = this.buildUrl();
-        let prompt = "";
-        if (context && Array.isArray(context.messages)) {
-          for (const msg of context.messages) {
-            if (msg.role === "system") {
-              prompt += `${msg.content}
+        const prompt = contextMessages(context).map((message) => message.role === "system" ? `${message.content}
 
-`;
-            } else if (msg.role === "user") {
-              prompt += msg.content;
-            }
-          }
-        }
+` : message.content).join("");
         const body = JSON.stringify({
           model: this._config.model,
           prompt,
@@ -437,7 +446,8 @@ var init_OllamaClient = __esm({
         const response = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body
+          body,
+          signal
         });
         if (!response.ok) {
           throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);
@@ -479,6 +489,7 @@ var LMStudioClient;
 var init_LMStudioClient = __esm({
   "src/llm-client/LMStudioClient.ts"() {
     "use strict";
+    init_LLMClient();
     LMStudioClient = class {
       constructor(config) {
         this._config = config;
@@ -490,14 +501,9 @@ var init_LMStudioClient = __esm({
         const base = this._config.baseUrl.replace(/\/+$/, "");
         return `${base}/v1/chat/completions?stream=true`;
       }
-      async *generateStream(context) {
+      async *generateStream(context, signal) {
         const url = this.buildUrl();
-        let messages = [];
-        if (context && Array.isArray(context.messages)) {
-          messages = context.messages.map((m) => ({ role: m.role, content: m.content }));
-        } else if (context && typeof context === "string") {
-          messages = [{ role: "user", content: context }];
-        }
+        const messages = contextMessages(context);
         const body = JSON.stringify({
           model: this._config.model,
           messages,
@@ -506,7 +512,8 @@ var init_LMStudioClient = __esm({
         const response = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body
+          body,
+          signal
         });
         if (!response.ok) {
           throw new Error(`LM Studio request failed (${response.status}): ${await response.text()}`);
@@ -568,6 +575,20 @@ __export(AgentOrchestrator_exports, {
   MockStateManager: () => MockStateManager,
   ModelSelector: () => ModelSelector2
 });
+function appendSystemMessage(context, content) {
+  const systemMessage = { role: "system", content };
+  if (Array.isArray(context)) return [...context, systemMessage];
+  if (Array.isArray(context?.messages)) {
+    return { ...context, messages: [...context.messages, systemMessage] };
+  }
+  if (typeof context === "string") {
+    return { messages: [{ role: "user", content: context }, systemMessage] };
+  }
+  return { messages: [systemMessage] };
+}
+function isAbortError(error, controller) {
+  return controller.signal.aborted || error?.name === "AbortError";
+}
 var ModelSelector2, MockStateManager, FailingStateManager, AgentOrchestrator;
 var init_AgentOrchestrator = __esm({
   "src/orchestrator/AgentOrchestrator.ts"() {
@@ -606,7 +627,7 @@ var init_AgentOrchestrator = __esm({
       }
     };
     AgentOrchestrator = class {
-      constructor(context, chatView, stateManager, modelSelector, config, smDir) {
+      constructor(context, chatView, stateManager, modelSelector, config, smDir, ttsrManager) {
         this._running = false;
         // Test injectable mock client.
         this._mockLLMClient = null;
@@ -619,6 +640,7 @@ var init_AgentOrchestrator = __esm({
           this._stateManager = stateManager ?? null;
         }
         this._config = config;
+        this._ttsrManager = ttsrManager;
         const selector = modelSelector ?? new ModelSelector2({ autoSwitch: true });
         if (config?.modelSelection?.customCoder) {
           selector.customPlanner = config.modelSelection.customCoder;
@@ -680,21 +702,40 @@ var init_AgentOrchestrator = __esm({
           baseUrl: this._config?.modelProvider?.baseUrl ?? "http://localhost:11434",
           model
         });
+        let currentContext = context;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          this._ttsrManager?.resetBuffer();
+          const result = await this.runStreamAttempt(client, currentContext);
+          if (result.matchedRules.length === 0) return parseAgentResponse(result.responseText);
+          this._ttsrManager.markInjected(result.matchedRules);
+          const injection = this._ttsrManager.buildInjectionText(result.matchedRules);
+          currentContext = appendSystemMessage(currentContext, injection);
+        }
+        throw new Error("Stream abort rules exceeded the retry limit");
+      }
+      async runStreamAttempt(client, context) {
         const controller = new AbortController();
-        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4).unref();
+        const timeout = setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 6e4);
+        timeout.unref();
         let responseText = "";
+        let matchedRules = [];
         try {
-          for await (const chunk of client.generateStream(context)) {
-            if (controller.signal.aborted) break;
+          for await (const chunk of client.generateStream(context, controller.signal)) {
+            if (controller.signal.aborted) throw new Error("LLM call timed out");
+            matchedRules = this._ttsrManager?.checkDelta(chunk, "text") ?? [];
+            if (matchedRules.length > 0) {
+              controller.abort();
+              break;
+            }
             responseText += chunk;
           }
         } catch (err) {
-          if (err.name === "AbortError" || controller.signal.aborted) {
-            throw new Error("LLM call timed out");
-          }
-          throw err;
+          if (matchedRules.length === 0 && isAbortError(err, controller)) throw new Error("LLM call timed out");
+          if (matchedRules.length === 0) throw err;
+        } finally {
+          clearTimeout(timeout);
         }
-        return parseAgentResponse(responseText);
+        return { responseText, matchedRules };
       }
       /** Try LLM call once, retry with stricter prompt if first attempt fails to produce valid JSON. */
       async tryWithRetry(context, model) {
@@ -825,6 +866,7 @@ Respond with only a JSON array of steps.`;
           const selectedModel = this._modelSelector.selectFor(nextStep.type);
           const ctx = buildContext(plan, nextStep.index);
           let responseText = "";
+          this._ttsrManager?.startTurn();
           let parsed = await this.tryWithRetry(ctx, selectedModel.model);
           if (!parsed) throw new Error("LLM returned unparseable response after retries");
           const resultSummary = parsed.summary ?? "completed";

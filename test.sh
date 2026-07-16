@@ -25,6 +25,7 @@ TESTS=(
   sidebar-view.test.js
   hashline-edits.test.js
   stream-abort-rules.test.js
+  ast-edit.test.js
 )
 
 echo ""

@@ -1,19 +1,29 @@
 "use strict";
+// Minimal test runner using only Node.js built-ins.
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.run = run;
-const results = [];
-let failures = 0;
-function run(name, fn) {
+function pass(name) {
+    console.log(`  ✓ ${name}`);
+}
+function fail(name, error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`  ✗ ${name} — ${message}`);
+    process.exitCode = 1;
+}
+function isPromise(value) {
+    return typeof value?.then === 'function';
+}
+function run(name, test) {
     try {
-        fn();
-        console.log(`  ✓ ${name}`);
-        results.push({ name, passed: true });
+        const result = test();
+        if (!isPromise(result)) {
+            pass(name);
+            return;
+        }
+        void result.then(() => pass(name), (error) => fail(name, error));
     }
-    catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.error(`  ✗ ${name} — ${msg}`);
-        results.push({ name, passed: false, error: msg });
-        failures++;
+    catch (error) {
+        fail(name, error);
     }
 }
 //# sourceMappingURL=test-runner.js.map

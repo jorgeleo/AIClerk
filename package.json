@@ -111,6 +111,11 @@
           "type": "boolean",
           "default": false,
           "description": "Enable browser automation tools (navigateUrl, clickElement, fillInput, evaluateScript)."
+        },
+        "agent.enableHashline": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable content-hash validation and line-numbered output for read/edit tools."
         }
       }
     }

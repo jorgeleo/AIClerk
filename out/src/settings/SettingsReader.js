@@ -55,6 +55,7 @@ function readAgentConfig() {
             timeoutMs: typeof section?.get('timeoutMs') === 'number' ? Number(section.get('timeoutMs')) : defaults.timeoutMs,
             checkpointInterval: section?.get('checkpointInterval') ?? defaults.checkpointInterval,
             enableBrowser: !!section?.get('enableBrowser'),
+            enableHashline: !!section?.get('enableHashline'),
         });
     }
     catch (_err) {

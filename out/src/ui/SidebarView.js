@@ -1,42 +1,16 @@
 "use strict";
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SidebarView = void 0;
 exports.createSidebarView = createSidebarView;
-const vscode = __importStar(require("vscode"));
 const model_utils_js_1 = require("./model-utils.js");
+function getVscodeApi() {
+    try {
+        return require('vscode');
+    }
+    catch (_error) {
+        throw new Error('vscode.window is unavailable outside the extension host');
+    }
+}
 /** Extension sidebar showing model info and current step status. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 class SidebarView {
@@ -47,6 +21,7 @@ class SidebarView {
         this._orchestrator = orchestrator;
     }
     async resolveWebviewView(webviewView) {
+        const vscodeApi = getVscodeApi();
         this._view = webviewView;
         webviewView.webview.options = { enableScripts: true };
         const baseUrl = this._options.ollamaBaseUrl ?? model_utils_js_1.DEFAULT_OLLAMA_URL;
@@ -56,7 +31,7 @@ class SidebarView {
         webviewView.webview.onDidReceiveMessage(async (msg) => {
             if (msg.type === 'select-model' && msg.model) {
                 try {
-                    const settings = vscode.workspace.getConfiguration('agent');
+                    const settings = vscodeApi.workspace.getConfiguration('agent');
                     await settings.update('modelSelection.customCoder', msg.model, true);
                     // Re-fetch and re-render with new active model.
                     const freshNames = await (0, model_utils_js_1.fetchAvailableModels)(baseUrl);
@@ -73,11 +48,11 @@ class SidebarView {
                         webviewView.webview.html = this.renderSidebar(this._models);
                     }
                     else {
-                        vscode.window.showWarningMessage('Regeneration failed — no executing plan.');
+                        vscodeApi.window.showWarningMessage('Regeneration failed — no executing plan.');
                     }
                 }
                 catch (_err) {
-                    vscode.window.showErrorMessage('Regeneration error.');
+                    vscodeApi.window.showErrorMessage('Regeneration error.');
                 }
             }
         });
@@ -136,8 +111,9 @@ class SidebarView {
 exports.SidebarView = SidebarView;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function createSidebarView(context, options, orchestrator) {
+    const vscodeApi = getVscodeApi();
     const sidebar = new SidebarView(options, orchestrator);
-    context.subscriptions.push(vscode.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar));
+    context.subscriptions.push(vscodeApi.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar));
     return sidebar;
 }
 //# sourceMappingURL=SidebarView.js.map

@@ -1,18 +1,28 @@
-// Minimal test runner — uses only Node.js built-ins (no external deps).
-import * as assert from 'node:assert';
+// Minimal test runner using only Node.js built-ins.
 
-const results: Array<{ name: string; passed: boolean; error?: string }> = [];
-let failures = 0;
+function pass(name: string): void {
+  console.log(`  ✓ ${name}`);
+}
 
-export function run(name: string, fn: () => void) {
+function fail(name: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`  ✗ ${name} — ${message}`);
+  process.exitCode = 1;
+}
+
+function isPromise(value: unknown): value is Promise<void> {
+  return typeof (value as Promise<void> | undefined)?.then === 'function';
+}
+
+export function run(name: string, test: () => void | Promise<void>): void {
   try {
-    fn();
-    console.log(`  ✓ ${name}`);
-    results.push({ name, passed: true });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`  ✗ ${name} — ${msg}`);
-    results.push({ name, passed: false, error: msg });
-    failures++;
+    const result = test();
+    if (!isPromise(result)) {
+      pass(name);
+      return;
+    }
+    void result.then(() => pass(name), (error) => fail(name, error));
+  } catch (error) {
+    fail(name, error);
   }
 }

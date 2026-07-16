@@ -2,6 +2,17 @@
 import * as path from 'node:path';
 import { readFileSafe, writeFileSafe, appendFile } from './FileManager.js';
 import { runCommand, getGitStatus } from './ShellExecutor.js';
+import {
+  applyEdits,
+  computeFileHash,
+  formatReadOutput,
+  mapEditsOntoLive,
+  parseEditBody,
+  parseEditContent,
+  SnapshotStore,
+  type HashSection,
+  type EditOperation,
+} from '../hashline/HashlineEngine.js';
 
 /** Validate that a file path stays under the workspace root. */
 function validatePath(workspaceRoot: string, filePath: string): void {
@@ -11,22 +22,41 @@ function validatePath(workspaceRoot: string, filePath: string): void {
   }
 }
 
-/** Unified tool registry for agent operations. */
-export interface BrowserConfig {
-  enableBrowser?: boolean;
+interface PendingHashlineWrite {
+  filePath: string;
+  content: string;
+  recovered: boolean;
 }
+
+function hashMismatch(filePath: string, expected: string, actual: string): string {
+  return `Edit failed for ${filePath}: content hash mismatch\n`
+    + `Expected: ${expected}  Got: ${actual}\n`
+    + 'Please re-read the file using `read` before editing.';
+}
+
+/** Unified tool registry for agent operations. */
+export interface ToolRegistryConfig {
+  enableBrowser?: boolean;
+  enableHashline?: boolean;
+}
+
+export type BrowserConfig = ToolRegistryConfig;
 
 import type { BrowserEngine as EngineType, BrowserAction, BrowserEngineCallbacks } from './BrowserEngine';
 
 export class ToolRegistry {
   private readonly _root: string;
   private readonly _browserEnabled: boolean;
+  private readonly _hashlineEnabled: boolean;
+  private readonly _snapshotStore = new SnapshotStore();
+  private readonly _hashlinePaths = new Map<string, Set<string>>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private _engine: any = null;
 
-  constructor(workspaceRoot: string, browserConfig?: BrowserConfig) {
+  constructor(workspaceRoot: string, browserConfig?: ToolRegistryConfig) {
     this._root = path.resolve(workspaceRoot);
     this._browserEnabled = !!browserConfig?.enableBrowser;
+    this._hashlineEnabled = !!browserConfig?.enableHashline;
 
     if (this._browserEnabled && typeof require !== 'undefined') {
       try {
@@ -40,13 +70,82 @@ export class ToolRegistry {
   /** Read a file (validates path is under workspace root). */
   async readFile(filePath: string): Promise<string> {
     validatePath(this._root, filePath);
-    return readFileSafe(path.resolve(this._root, filePath));
+    const text = await readFileSafe(path.resolve(this._root, filePath));
+    if (!this._hashlineEnabled) return text;
+    this._snapshotStore.record(filePath, text);
+    this._rememberHashlinePath(filePath);
+    return formatReadOutput(filePath, text, this._root);
   }
 
   /** Write a file atomically (validates path is under workspace root). */
   async writeFile(filePath: string, content: string): Promise<void> {
     validatePath(this._root, filePath);
     return writeFileSafe(path.resolve(this._root, filePath), content);
+  }
+
+  /** Validate and apply one or more hashline edit sections. */
+  async applyHashedEdit(patchContent: string): Promise<string> {
+    if (!this._hashlineEnabled) throw new Error('Hashline mode is not enabled');
+    const sections = parseEditBody(parseEditContent(patchContent));
+    if (sections.length === 0) return 'Edit failed: no hashline sections found.';
+    const writes: PendingHashlineWrite[] = [];
+    for (const section of sections) {
+      const prepared = await this._prepareHashedEdit(section);
+      if (typeof prepared === 'string') return prepared;
+      writes.push(prepared);
+    }
+    for (const write of writes) await this._commitHashedEdit(write);
+    return writes.some((write) => write.recovered)
+      ? 'Edit applied successfully (recovered from stale anchor).'
+      : 'Edit applied successfully.';
+  }
+
+  private async _prepareHashedEdit(
+    section: HashSection & { operations: EditOperation[] },
+  ): Promise<PendingHashlineWrite | string> {
+    const filePath = this._resolveHashlinePath(section);
+    if (!filePath) return `Edit failed for ${section.filePath}: path is ambiguous.`;
+    validatePath(this._root, filePath);
+    const current = await readFileSafe(path.resolve(this._root, filePath));
+    const actualHash = computeFileHash(current);
+    if (section.operations.length === 0) return `Edit failed for ${filePath}: no valid commands.`;
+    if (actualHash === section.fileHash) {
+      return this._makeWrite(filePath, current, section.operations, false);
+    }
+    const snapshot = this._snapshotStore.byHash(filePath, section.fileHash);
+    if (!snapshot) return hashMismatch(filePath, section.fileHash, actualHash);
+    const recovery = mapEditsOntoLive(snapshot.text, current, section.operations);
+    if (!recovery.success) return hashMismatch(filePath, section.fileHash, actualHash);
+    return this._makeWrite(filePath, current, recovery.newEdits!, true);
+  }
+
+  private _rememberHashlinePath(filePath: string): void {
+    const display = path.basename(filePath);
+    const paths = this._hashlinePaths.get(display) ?? new Set<string>();
+    paths.add(filePath);
+    this._hashlinePaths.set(display, paths);
+  }
+
+  private _resolveHashlinePath(section: HashSection): string | null {
+    const paths = this._hashlinePaths.get(section.filePath);
+    if (!paths) return section.filePath;
+    const matches = [...paths].filter((filePath) =>
+      this._snapshotStore.byHash(filePath, section.fileHash) !== null);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  private _makeWrite(
+    filePath: string,
+    current: string,
+    operations: EditOperation[],
+    recovered: boolean,
+  ): PendingHashlineWrite {
+    return { filePath, content: applyEdits(current, operations), recovered };
+  }
+
+  private async _commitHashedEdit(write: PendingHashlineWrite): Promise<void> {
+    await writeFileSafe(path.resolve(this._root, write.filePath), write.content);
+    this._snapshotStore.record(write.filePath, write.content);
   }
 
   /** Append to a file (validates path is under workspace root). */

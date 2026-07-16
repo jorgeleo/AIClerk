@@ -45,6 +45,7 @@ function cleanup() {
     }
     catch { }
 }
+process.on('exit', cleanup);
 (0, test_runner_1.run)('End-to-end: create plan → execute 2 steps → verify artifacts on disk', async () => {
     const orchestrator = require('../src/orchestrator/AgentOrchestrator');
     const smModule = require('../src/state-manager/StateManager');
@@ -84,6 +85,4 @@ function cleanup() {
     if (!savedPlan)
         throw new Error('plan was not saved');
 });
-cleanup();
-process.exit(0);
 //# sourceMappingURL=final-integration.test.js.map

@@ -13,6 +13,7 @@ function createDefaultConfig() {
         artifactStoragePath: './artifacts',
         checkpointInterval: 'auto',
         enableBrowser: false,
+        enableHashline: false,
     };
 }
 /** Merge partial overrides into a base config (returns new object). */

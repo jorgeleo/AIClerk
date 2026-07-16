@@ -1,5 +1,13 @@
-import * as vscode from 'vscode';
+import type * as vscode from 'vscode';
 import { fetchAvailableModels, DEFAULT_OLLAMA_URL } from './model-utils.js';
+
+function getVscodeApi(): typeof import('vscode') {
+  try {
+    return require('vscode');
+  } catch (_error) {
+    throw new Error('vscode.window is unavailable outside the extension host');
+  }
+}
 
 export interface SidebarModelInfo { name: string; isActive?: boolean }
 export interface SidebarViewOptions { ollamaBaseUrl?: string }
@@ -19,6 +27,7 @@ export class SidebarView implements vscode.WebviewViewProvider {
   }
 
   async resolveWebviewView(webviewView: vscode.WebviewView): Promise<void> {
+    const vscodeApi = getVscodeApi();
     this._view = webviewView;
     webviewView.webview.options = { enableScripts: true };
 
@@ -30,7 +39,7 @@ export class SidebarView implements vscode.WebviewViewProvider {
     webviewView.webview.onDidReceiveMessage(async (msg: { type?: string; model?: string }) => {
       if (msg.type === 'select-model' && msg.model) {
         try {
-          const settings = vscode.workspace.getConfiguration('agent');
+          const settings = vscodeApi.workspace.getConfiguration('agent');
           await settings.update('modelSelection.customCoder', msg.model, true);
           // Re-fetch and re-render with new active model.
           const freshNames = await fetchAvailableModels(baseUrl);
@@ -44,10 +53,10 @@ export class SidebarView implements vscode.WebviewViewProvider {
           if (result) {
             webviewView.webview.html = this.renderSidebar(this._models);
           } else {
-            vscode.window.showWarningMessage('Regeneration failed — no executing plan.');
+            vscodeApi.window.showWarningMessage('Regeneration failed — no executing plan.');
           }
         } catch (_err) {
-          vscode.window.showErrorMessage('Regeneration error.');
+          vscodeApi.window.showErrorMessage('Regeneration error.');
         }
       }
     });
@@ -109,9 +118,10 @@ export class SidebarView implements vscode.WebviewViewProvider {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createSidebarView(context: vscode.ExtensionContext, options?: SidebarViewOptions, orchestrator?: any): any {
+  const vscodeApi = getVscodeApi();
   const sidebar = new SidebarView(options, orchestrator);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar),
+    vscodeApi.window.registerWebviewViewProvider('codingAgent.sidebar', sidebar),
   );
   return sidebar;
 }

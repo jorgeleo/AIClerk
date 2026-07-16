@@ -20,6 +20,7 @@ export interface AgentConfig {
   artifactStoragePath: string;
   checkpointInterval: string;
   enableBrowser: boolean;
+  enableHashline: boolean;
 }
 
 /** Create a fully populated AgentConfig with design-spec defaults. */
@@ -33,6 +34,7 @@ export function createDefaultConfig(): AgentConfig {
     artifactStoragePath: './artifacts',
     checkpointInterval: 'auto',
     enableBrowser: false,
+    enableHashline: false,
   };
 }
 

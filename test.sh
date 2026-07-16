@@ -23,7 +23,7 @@ TESTS=(
   plan-loop.test.js
   settings-schema.test.js
   sidebar-view.test.js
-  context-pruning.test.js
+  hashline-edits.test.js
 )
 
 echo ""

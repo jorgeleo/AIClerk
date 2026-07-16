@@ -21,6 +21,7 @@ export function readAgentConfig(): AgentConfig {
       timeoutMs: typeof section?.get('timeoutMs') === 'number' ? Number(section.get('timeoutMs')) : defaults.timeoutMs,
       checkpointInterval: (section?.get('checkpointInterval') as string) ?? defaults.checkpointInterval,
       enableBrowser: !!section?.get('enableBrowser'),
+      enableHashline: !!section?.get('enableHashline'),
     });
   } catch (_err) {
     // Settings unavailable (e.g. during dev/test outside VS Code). Return safe defaults.

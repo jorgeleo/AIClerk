@@ -10,6 +10,8 @@ function cleanup() {
   try { fs.rmSync(tmpDir, { recursive: true }); } catch {}
 }
 
+process.on('exit', cleanup);
+
 run('End-to-end: create plan → execute 2 steps → verify artifacts on disk', async () => {
   const orchestrator = require('../src/orchestrator/AgentOrchestrator');
   const smModule = require('../src/state-manager/StateManager');
@@ -52,6 +54,3 @@ run('End-to-end: create plan → execute 2 steps → verify artifacts on disk', 
   const savedPlan = sm.savedPlan;
   if (!savedPlan) throw new Error('plan was not saved');
 });
-
-cleanup();
-process.exit(0);

@@ -1,4 +1,4 @@
-import { LLMClient, ModelConfig } from './LLMClient';
+import { contextMessages, LLMClient, ModelConfig } from './LLMClient';
 
 export function createLMStudioClient(config: ModelConfig): LMStudioClient {
   return new LMStudioClient(config);
@@ -19,16 +19,10 @@ export class LMStudioClient implements LLMClient {
     return `${base}/v1/chat/completions?stream=true`;
   }
 
-  async *generateStream(context: any): AsyncIterable<string> {
+  async *generateStream(context: any, signal?: AbortSignal): AsyncGenerator<string> {
     const url = this.buildUrl();
 
-    // Convert context messages to OpenAI format.
-    let messages = [];
-    if (context && Array.isArray(context.messages)) {
-      messages = context.messages.map((m: any) => ({ role: m.role, content: m.content }));
-    } else if (context && typeof context === 'string') {
-      messages = [{ role: 'user', content: context }];
-    }
+    const messages = contextMessages(context);
 
     const body = JSON.stringify({
       model: this._config.model,
@@ -40,6 +34,7 @@ export class LMStudioClient implements LLMClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
+      signal,
     });
 
     if (!response.ok) {

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LMStudioClient = void 0;
 exports.createLMStudioClient = createLMStudioClient;
+const LLMClient_1 = require("./LLMClient");
 function createLMStudioClient(config) {
     return new LMStudioClient(config);
 }
@@ -15,16 +16,9 @@ class LMStudioClient {
         const base = this._config.baseUrl.replace(/\/+$/, '');
         return `${base}/v1/chat/completions?stream=true`;
     }
-    async *generateStream(context) {
+    async *generateStream(context, signal) {
         const url = this.buildUrl();
-        // Convert context messages to OpenAI format.
-        let messages = [];
-        if (context && Array.isArray(context.messages)) {
-            messages = context.messages.map((m) => ({ role: m.role, content: m.content }));
-        }
-        else if (context && typeof context === 'string') {
-            messages = [{ role: 'user', content: context }];
-        }
+        const messages = (0, LLMClient_1.contextMessages)(context);
         const body = JSON.stringify({
             model: this._config.model,
             messages,
@@ -34,6 +28,7 @@ class LMStudioClient {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body,
+            signal,
         });
         if (!response.ok) {
             throw new Error(`LM Studio request failed (${response.status}): ${await response.text()}`);

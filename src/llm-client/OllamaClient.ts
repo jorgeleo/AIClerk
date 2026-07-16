@@ -1,4 +1,4 @@
-import { LLMClient, ModelConfig } from './LLMClient';
+import { contextMessages, LLMClient, ModelConfig } from './LLMClient';
 
 export function createOllamaClient(config: ModelConfig): OllamaClient {
   return new OllamaClient(config);
@@ -20,20 +20,12 @@ export class OllamaClient implements LLMClient {
     return `${base}/api/generate?stream=true`;
   }
 
-  async *generateStream(context: any): AsyncIterable<string> {
+  async *generateStream(context: any, signal?: AbortSignal): AsyncGenerator<string> {
     const url = this.buildUrl();
 
-    // Build prompt from context messages.
-    let prompt = '';
-    if (context && Array.isArray(context.messages)) {
-      for (const msg of context.messages) {
-        if (msg.role === 'system') {
-          prompt += `${msg.content}\n\n`;
-        } else if (msg.role === 'user') {
-          prompt += msg.content;
-        }
-      }
-    }
+    const prompt = contextMessages(context)
+      .map((message) => message.role === 'system' ? `${message.content}\n\n` : message.content)
+      .join('');
 
     const body = JSON.stringify({
       model: this._config.model,
@@ -45,6 +37,7 @@ export class OllamaClient implements LLMClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
+      signal,
     });
 
     if (!response.ok) {

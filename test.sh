@@ -24,6 +24,7 @@ TESTS=(
   settings-schema.test.js
   sidebar-view.test.js
   hashline-edits.test.js
+  stream-abort-rules.test.js
 )
 
 echo ""

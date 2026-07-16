@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OllamaClient = void 0;
 exports.createOllamaClient = createOllamaClient;
+const LLMClient_1 = require("./LLMClient");
 function createOllamaClient(config) {
     return new OllamaClient(config);
 }
@@ -16,20 +17,11 @@ class OllamaClient {
         const base = this._config.baseUrl.replace(/\/+$/, '');
         return `${base}/api/generate?stream=true`;
     }
-    async *generateStream(context) {
+    async *generateStream(context, signal) {
         const url = this.buildUrl();
-        // Build prompt from context messages.
-        let prompt = '';
-        if (context && Array.isArray(context.messages)) {
-            for (const msg of context.messages) {
-                if (msg.role === 'system') {
-                    prompt += `${msg.content}\n\n`;
-                }
-                else if (msg.role === 'user') {
-                    prompt += msg.content;
-                }
-            }
-        }
+        const prompt = (0, LLMClient_1.contextMessages)(context)
+            .map((message) => message.role === 'system' ? `${message.content}\n\n` : message.content)
+            .join('');
         const body = JSON.stringify({
             model: this._config.model,
             prompt,
@@ -39,6 +31,7 @@ class OllamaClient {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body,
+            signal,
         });
         if (!response.ok) {
             throw new Error(`Ollama request failed (${response.status}): ${await response.text()}`);

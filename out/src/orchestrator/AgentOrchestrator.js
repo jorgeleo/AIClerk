@@ -9,6 +9,21 @@ exports.ModelSelector = ModelSelector_1.ModelSelector;
 const ResponseParser_1 = require("./ResponseParser");
 const ContextBuilder_1 = require("../context-builder/ContextBuilder");
 const LLMClientFactory_1 = require("../llm-client/LLMClientFactory");
+function appendSystemMessage(context, content) {
+    const systemMessage = { role: 'system', content };
+    if (Array.isArray(context))
+        return [...context, systemMessage];
+    if (Array.isArray(context?.messages)) {
+        return { ...context, messages: [...context.messages, systemMessage] };
+    }
+    if (typeof context === 'string') {
+        return { messages: [{ role: 'user', content: context }, systemMessage] };
+    }
+    return { messages: [systemMessage] };
+}
+function isAbortError(error, controller) {
+    return controller.signal.aborted || error?.name === 'AbortError';
+}
 // --- Mock state managers for tests ---
 /** A mock state manager that stores the last saved plan in memory. */
 class MockStateManager {
@@ -32,7 +47,8 @@ exports.FailingStateManager = FailingStateManager;
 /** The core orchestration loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 class AgentOrchestrator {
-    constructor(context, chatView, stateManager, modelSelector, config, smDir) {
+    constructor(context, chatView, stateManager, modelSelector, config, smDir, // Workspace directory for real StateManager (Task 10).
+    ttsrManager) {
         this._running = false;
         // Test injectable mock client.
         this._mockLLMClient = null;
@@ -47,6 +63,7 @@ class AgentOrchestrator {
             this._stateManager = (stateManager ?? null);
         }
         this._config = config;
+        this._ttsrManager = ttsrManager;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const selector = modelSelector ?? new exports.ModelSelector({ autoSwitch: true });
         if (config?.modelSelection?.customCoder) {
@@ -106,28 +123,49 @@ class AgentOrchestrator {
     }
     /** Call the LLM once and parse response, with configurable timeout. */
     async callLLM(context, model) {
-        // Use mock client if injected (for tests).
         const client = this._mockLLMClient ?? this._createLLMClient({
             provider: 'ollama', baseUrl: this._config?.modelProvider?.baseUrl ?? 'http://localhost:11434', model,
         });
-        // AbortController timeout (I1): default 60s, configurable via config.timeoutMs.
+        let currentContext = context;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            this._ttsrManager?.resetBuffer();
+            const result = await this.runStreamAttempt(client, currentContext);
+            if (result.matchedRules.length === 0)
+                return (0, ResponseParser_1.parseAgentResponse)(result.responseText);
+            this._ttsrManager.markInjected(result.matchedRules);
+            const injection = this._ttsrManager.buildInjectionText(result.matchedRules);
+            currentContext = appendSystemMessage(currentContext, injection);
+        }
+        throw new Error('Stream abort rules exceeded the retry limit');
+    }
+    async runStreamAttempt(client, context) {
         const controller = new AbortController();
-        setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000).unref();
+        const timeout = setTimeout(() => controller.abort(), this._config?.timeoutMs ?? 60_000);
+        timeout.unref();
         let responseText = '';
+        let matchedRules = [];
         try {
-            for await (const chunk of client.generateStream(context)) {
+            for await (const chunk of client.generateStream(context, controller.signal)) {
                 if (controller.signal.aborted)
+                    throw new Error('LLM call timed out');
+                matchedRules = this._ttsrManager?.checkDelta(chunk, 'text') ?? [];
+                if (matchedRules.length > 0) {
+                    controller.abort();
                     break;
+                }
                 responseText += chunk;
             }
         }
         catch (err) {
-            if (err.name === 'AbortError' || controller.signal.aborted) {
+            if (matchedRules.length === 0 && isAbortError(err, controller))
                 throw new Error('LLM call timed out');
-            }
-            throw err; // Re-throw non-timeout errors.
+            if (matchedRules.length === 0)
+                throw err;
         }
-        return (0, ResponseParser_1.parseAgentResponse)(responseText);
+        finally {
+            clearTimeout(timeout);
+        }
+        return { responseText, matchedRules };
     }
     /** Try LLM call once, retry with stricter prompt if first attempt fails to produce valid JSON. */
     async tryWithRetry(context, model) {
@@ -275,6 +313,7 @@ class AgentOrchestrator {
             const ctx = (0, ContextBuilder_1.buildContext)(plan, nextStep.index);
             // Step 3 — Call LLM client with built context (with retry on parse failure).
             let responseText = '';
+            this._ttsrManager?.startTurn();
             let parsed = await this.tryWithRetry(ctx, selectedModel.model);
             if (!parsed)
                 throw new Error('LLM returned unparseable response after retries');
